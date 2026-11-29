@@ -12,7 +12,7 @@ const rules = [
   { id: 'sport', slug: 'sport', name: 'Спорт', active: true, plusKeywords: 'футбол, турнир', minusKeywords: 'ставки', leadPrice: 100 },
   { id: 'auto', slug: 'auto', name: 'Авто', active: true, plusKeywords: 'автомобиль', minusKeywords: '', leadPrice: 200 },
 ];
-async function harness({ theme = 'news', categories = rules, aiFails = false, settingFails = false, writeFails = false, race = false, photoFails = false, videoFails = false, seen = false } = {}) {
+async function harness({ theme = 'news', categories = rules, aiFails = false, settingFails = false, writeFails = false, race = false, photoFails = false, videoFails = false, seen = false, analyzer } = {}) {
   const saved = [];
   const attachments = [];
   const videoAttachments = [];
@@ -49,7 +49,7 @@ async function harness({ theme = 'news', categories = rules, aiFails = false, se
     './bot-outbox': { createLeadWithDeliveries: async data => { delivered.push(data); return insert({ data }); } },
   });
   const legacy = async () => 'legacy';
-  const run = await processor.selectMessageProcessor(legacy);
+  const run = await processor.selectMessageProcessor(legacy, analyzer);
   return { run: (text, all = false, id = '1', photos = [], photoError, photoReport) => run({ ...(typeof text === 'object' ? text : { text }), id, photos, photoError, photoReport }, 'https://max.ru/source', 'Источник', all, logs), selected: run, legacy, saved, delivered, logs, attachments, videoAttachments, discarded, analysisCount: () => analysisCount };
 }
 
@@ -80,6 +80,17 @@ test('целевые отклоняют минус, отсутствие плю�
     assert.equal(h.saved.length, 0);
     assert.equal(h.analysisCount(), 0);
   }
+});
+
+test('активный ИИ назначает категорию без ключевого слова, а Всё сохраняет сообщение с низкой оценкой', async () => {
+  const analyzer = { enabled: true, processLead: async text => ({
+    analyzedByAi: true, category: 'auto', categoryMatched: true, isSpam: false, score: text.includes('Реклама') ? 5 : 90,
+  }) };
+  const h = await harness({ analyzer });
+  assert.equal(await h.run('Обновили дорожное законодательство', false, 'relevant'), true);
+  assert.equal(await h.run('Реклама дилера', false, 'target'), false);
+  assert.equal(await h.run('Реклама дилера', true, 'all'), true);
+  assert.deepEqual(h.saved.map(row => row.categoryId), ['auto', 'auto']);
 });
 
 test('всё сохраняет несовпавший текст в Другое и переживает ошибку анализа', async () => {

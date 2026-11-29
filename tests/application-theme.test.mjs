@@ -24,6 +24,7 @@ function harness() {
     '@/lib/prisma': { prisma }, '@/lib/application-theme': catalog,
     '@/lib/bounded-json': bounded, '@/lib/same-app-origin': origin,
     '@/lib/instance-config': { isInstanceSettingKey: () => false },
+    '@/lib/ai-analysis-settings': loadTs('src/lib/ai-analysis-settings.ts', {}),
     '@/lib/security/secret-mask': { isSecretSettingKey: () => false, SECRET_MASK: '***' },
   };
   return { rows, route: () => loadTs('src/app/api/admin/application-theme/route.ts', dependencies),

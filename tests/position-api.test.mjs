@@ -10,7 +10,9 @@ test('администратор подключает PositionAPI, сохран�
     else process.env.AUTH_SESSION_SECRET = oldSecret;
   });
 
-  const provider = loadTs('src/lib/position-api.ts', { 'server-only': {} });
+  const provider = loadTs('src/lib/position-api.ts', {
+    'server-only': {}, '@/lib/ai-chat-completion': loadTs('src/lib/ai-chat-completion.ts', {}),
+  });
   const secrets = loadTs('src/lib/security/secret-mask.ts', {});
   const settings = new Map();
   const apiKey = 'sk-test-position-api';
@@ -18,6 +20,7 @@ test('администратор подключает PositionAPI, сохран�
   const balance = { quota: 100_000_000, used: 29_484_884, remaining: 70_515_116 };
   let balanceResponse = { tokens: balance, loyalty: { affCode: 'private' } };
   let testRequests = 0;
+  let catalogRequests = 0;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(options.redirect, 'error');
     if (url === 'https://positionapi.top/api/check') {
@@ -28,6 +31,7 @@ test('администратор подключает PositionAPI, сохран�
     }
     assert.equal(options.headers.Authorization, `Bearer ${apiKey}`);
     if (url === 'https://positionapi.top/v1/models') {
+      catalogRequests += 1;
       assert.equal(options.method, 'GET');
       return Response.json({ data: [{ id: model }, { id: model }, { id: 'недопустимое имя' }] });
     }
@@ -86,6 +90,10 @@ test('администратор подключает PositionAPI, сохран�
   const config = await route.GET();
   assert.equal(config.headers.get('Cache-Control'), 'no-store');
   assert.deepEqual(await config.json(), { configured: true, model, models: [model], balance });
+  const catalogsBeforeBalance = catalogRequests;
+  const balanceRequest = { nextUrl: new URL(`${origin}/api/admin/settings/position-api?balance=1`) };
+  assert.deepEqual(await (await route.GET(balanceRequest)).json(), { balance });
+  assert.equal(catalogRequests, catalogsBeforeBalance);
   assert.deepEqual(await (await post({ action: 'test-model', model })).json(), { success: true });
   assert.equal(testRequests, 1);
 

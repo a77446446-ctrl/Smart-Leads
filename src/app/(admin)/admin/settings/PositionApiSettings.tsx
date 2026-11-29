@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PositionApiBalance } from '@/lib/position-api';
 
 const endpoint = '/api/admin/settings/position-api';
@@ -27,7 +27,7 @@ async function readResponse<T>(response: Response): Promise<T> {
   return data as T;
 }
 
-export function PositionApiSettings() {
+export function PositionApiSettings({ parserRunning }: { parserRunning: boolean }) {
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('');
@@ -35,6 +35,8 @@ export function PositionApiSettings() {
   const [action, setAction] = useState<Action | null>(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const balanceRefreshPending = useRef(false);
+  const configured = settings?.configured;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -56,6 +58,33 @@ export function PositionApiSettings() {
 
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    if (parserRunning) {
+      balanceRefreshPending.current = true;
+      return;
+    }
+    if (!balanceRefreshPending.current || loading || action || !configured) return;
+
+    const controller = new AbortController();
+    fetch(`${endpoint}?balance=1`, {
+      cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+    })
+      .then(readResponse<Pick<SettingsResponse, 'balance' | 'balanceError'>>)
+      .then(({ balance, balanceError }) => {
+        if (controller.signal.aborted) return;
+        setSettings(current => current ? { ...current, balance, balanceError } : current);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setSettings(current => current ? { ...current, balanceError: 'Не удалось обновить остаток после прохода.' } : current);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) balanceRefreshPending.current = false;
+      });
+
+    return () => controller.abort();
+  }, [action, configured, loading, parserRunning]);
 
   async function submit(nextAction: Action) {
     setAction(nextAction);
@@ -195,7 +224,8 @@ export function PositionApiSettings() {
                 <p className="tabular-nums text-zinc-400">Потрачено {formatTokens.format(balance.used)}</p>
               </>
             )}
-            {!balance && <p className="text-zinc-400">{settings.balanceError || 'Для этого ключа нет данных о пакете токенов.'}</p>}
+            {settings.balanceError && <p className="text-zinc-400">{settings.balanceError}</p>}
+            {!balance && !settings.balanceError && <p className="text-zinc-400">Для этого ключа нет данных о пакете токенов.</p>}
             <a className="text-accent underline" href="https://positionapi.top/check" target="_blank" rel="noreferrer">Проверить на PositionAPI</a>
           </div>
         </>

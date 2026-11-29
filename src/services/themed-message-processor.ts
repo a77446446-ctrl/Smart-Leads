@@ -13,7 +13,7 @@ import { hasOnlyExpiredLeadDates } from '@/lib/lead-date';
 import { removeSourceChatLinks } from '@/lib/lead-source-link';
 import { themeHasPublications } from '@/lib/publication-policy';
 import { safeParserError } from '@/lib/parser-accounts';
-import { aiService } from './ai';
+import { aiService, type LeadAnalyzer } from './ai';
 import { createLeadWithDeliveries } from './bot-outbox';
 
 type LogEntry = { time: string; msg: string; type: 'info' | 'success' | 'error' };
@@ -24,7 +24,7 @@ function log(logs: LogEntry[], msg: string, type: LogEntry['type'] = 'info') {
 }
 
 /** Выбор делается после получения сообщений; конфигурация стабильна в пределах пакета чата. */
-export async function selectMessageProcessor(legacy: MessageProcessor): Promise<MessageProcessor> {
+export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?: LeadAnalyzer): Promise<MessageProcessor> {
   const setting = await prisma.setting.findUnique({ where: { key: APPLICATION_THEME_SETTING_KEY } });
   if (!setting) return legacy;
   if (!isApplicationThemeId(setting.value)) throw new Error('Неизвестная тема приложения. Проверьте раздел «Категории».');
@@ -72,7 +72,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor): Promise<
       }
 
       const match = classifyLeadCategory(body, categories);
-      if (!parseAll && !match.matched) {
+      if (!parseAll && !match.matched && !analyzer?.enabled) {
         log(logs, 'Тематический отбор: нет подходящей активной категории по словам');
         // Отказ по текущим правилам не запоминается навсегда: администратор может исправить слова.
         return false;
@@ -82,14 +82,17 @@ export async function selectMessageProcessor(legacy: MessageProcessor): Promise<
         if (original.length <= 15 || original.length >= 2000 || !hasActionableLeadContact(contactText) || hasOnlyExpiredLeadDates(original)) return false;
       }
       let metadata: Awaited<ReturnType<typeof aiService.processLead>> | null = null;
-      try { metadata = await aiService.processLead(body); }
+      try { metadata = await (analyzer?.processLead ?? aiService.processLead)(body, parseAll); }
       catch (error) {
         if (!parseAll && !publicAccess) throw error;
         log(logs, `Анализ метаданных недоступен: ${safeParserError(error)}`);
       }
-      if (!parseAll && !publicAccess && metadata && (metadata.isSpam || metadata.score < 30)) return false;
+      if (!parseAll && metadata && (!publicAccess || metadata.analyzedByAi) && (metadata.isSpam || metadata.score < 30)) return false;
 
-      let category = categories.find(item => item.slug === match.categorySlug && match.matched);
+      const categorySlug = metadata?.analyzedByAi ? metadata.category : match.categorySlug;
+      const categoryMatched = metadata?.analyzedByAi ? metadata.categoryMatched : match.matched;
+      let category = categories.find(item => item.slug === categorySlug && categoryMatched);
+      if (!parseAll && !category) return false;
       if (!category) {
         // Режим «Всё» сохраняет несовпавшие сообщения в общую рубрику, даже если она выключена для отбора.
         category = await prisma.category.upsert({ where: { slug: 'other' }, update: {}, create: { name: 'Другое', slug: 'other', leadPrice: publicAccess ? 0 : 50 } });

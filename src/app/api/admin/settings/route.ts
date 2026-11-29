@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { isSecretSettingKey, POSITION_API_SETTING_KEY, SECRET_MASK } from '@/lib/security/secret-mask';
 import { isInstanceSettingKey } from '@/lib/instance-config';
 import { APPLICATION_THEME_SETTING_KEY } from '@/lib/application-theme';
+import { AI_ENABLED_KEY, AI_PROVIDER_KEY, isAiProvider } from '@/lib/ai-analysis-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,6 +57,9 @@ export async function POST(req: NextRequest) {
     }
     if (key === POSITION_API_SETTING_KEY) {
       return NextResponse.json({ error: 'Используйте отдельный раздел PositionAPI' }, { status: 400 });
+    }
+    if ((key === AI_PROVIDER_KEY && !isAiProvider(value)) || (key === AI_ENABLED_KEY && value !== 'true' && value !== 'false')) {
+      return NextResponse.json({ error: 'Некорректная настройка ИИ' }, { status: 400 });
     }
     if (isSecretSettingKey(key) && value === SECRET_MASK) {
       const existing = await prisma.setting.findUnique({ where: { key } });

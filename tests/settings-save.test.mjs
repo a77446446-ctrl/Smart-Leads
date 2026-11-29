@@ -42,6 +42,7 @@ test('пакетное сохранение проверяет ключи и в�
     '@/lib/auth/admin-guard': { adminGuard: async () => null },
     '@/lib/same-app-origin': { isSameAppOrigin: () => true },
     '@/lib/bounded-json': { readBoundedJson: request => request.json() },
+    '@/lib/ai-analysis-settings': loadTs('src/lib/ai-analysis-settings.ts', {}),
     '@/lib/security/secret-mask': { isSecretSettingKey: key => key === 'maks_ai_api_key', SECRET_MASK: 'MASK' },
     '@/lib/prisma': { prisma: { $transaction: async (callback, options) => {
       transactions++; assert.equal(options.timeout, 10000);
@@ -53,5 +54,10 @@ test('пакетное сохранение проверяет ключи и в�
   assert.equal(transactions, 1); assert.equal(writes.length, 1);
   assert.equal((await call([{ key: 'application_theme', value: 'news' }])).status, 400);
   assert.equal((await call([{ key: 'maks_parser_auto', value: 'true' }, { key: 'maks_parser_auto', value: 'false' }])).status, 400);
+  assert.equal((await call([{ key: 'maks_ai_provider', value: 'deepseek,position-api' }])).status, 400);
+  assert.equal((await call([{ key: 'maks_ai_enabled', value: '1' }])).status, 400);
   assert.equal(transactions, 1);
+  assert.equal((await call([{ key: 'maks_ai_enabled', value: 'true' }, { key: 'maks_ai_provider', value: 'position-api' }])).status, 200);
+  assert.deepEqual(writes.slice(-2).map(write => write.create.value), ['true', 'position-api']);
+  assert.equal(transactions, 2);
 });

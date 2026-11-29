@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminGuard } from '@/lib/auth/admin-guard';
 import { prisma } from '@/lib/prisma';
 import { SECRET_MASK } from '@/lib/security/secret-mask';
+import { DEEPSEEK_COMPLETIONS_URL, DEEPSEEK_MODEL } from '@/lib/ai-analysis-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,18 +25,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, message: 'Ключ не указан или имеет некорректную длину' }, { status: 400 });
     }
 
-    const isOpenAI = apiKey.startsWith('sk-proj-') || apiKey.startsWith('sk-svcacct-');
     const response = await fetch(
-      isOpenAI ? 'https://api.openai.com/v1/chat/completions' : 'https://api.deepseek.com/chat/completions',
+      DEEPSEEK_COMPLETIONS_URL,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
-          model: isOpenAI ? 'gpt-4o-mini' : 'deepseek-chat',
+          model: DEEPSEEK_MODEL,
+          thinking: { type: 'disabled' },
           messages: [{ role: 'user', content: 'Ping' }],
           max_tokens: 5,
         }),
         signal: AbortSignal.timeout(10_000),
+        redirect: 'error',
       },
     );
 

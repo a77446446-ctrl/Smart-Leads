@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
+import { readAiChatCompletion, type AiChatMessage } from '@/lib/ai-chat-completion';
 
 const POSITION_API_BASE = 'https://positionapi.top';
 const CONFIG_VERSION = 'v1';
@@ -71,8 +72,8 @@ export function decryptPositionApiConfig(value: string): PositionApiConfig {
   return config;
 }
 
-async function positionApiRequest(path: '/v1/models' | '/v1/chat/completions' | '/api/check', apiKey: string, body?: object) {
-  const signal = AbortSignal.timeout(path === '/v1/chat/completions' ? 80_000 : 10_000);
+async function positionApiRequest(path: '/v1/models' | '/v1/chat/completions' | '/api/check', apiKey: string, body?: object, timeoutMs = 10_000) {
+  const signal = AbortSignal.timeout(timeoutMs);
   let response: Response;
   try {
     response = await fetch(`${POSITION_API_BASE}${path}`, {
@@ -145,18 +146,19 @@ export async function getPositionApiBalance(apiKey: string): Promise<PositionApi
   return { quota, used, remaining };
 }
 
-export async function testPositionApiModel(apiKey: string, model: string): Promise<void> {
+export async function completeWithPositionApi(apiKey: string, model: string, messages: AiChatMessage[], timeoutMs = 20_000) {
   const payload = await positionApiRequest('/v1/chat/completions', apiKey, {
     model,
-    messages: [{ role: 'user', content: 'Ответь одним словом: OK.' }],
+    messages,
     max_tokens: 512,
     ...(/(?:^|\/)deepseek-(?:v4-(?:pro|flash)|flash)(?:$|[-:])/.test(model) ? { thinking: { type: 'disabled' } } : {}),
-  }) as { choices?: { message?: { content?: unknown } }[] } | null;
+  }, timeoutMs);
 
-  if (!Array.isArray(payload?.choices) || !payload.choices.some((choice) => {
-    const content = choice?.message?.content;
-    return typeof content === 'string' && content.trim().length > 0;
-  })) {
-    throw new PositionApiError('Модель не вернула текстовый ответ.', 502);
-  }
+  const result = readAiChatCompletion(payload);
+  if (!result) throw new PositionApiError('Модель не вернула текстовый ответ.', 502);
+  return result;
+}
+
+export async function testPositionApiModel(apiKey: string, model: string): Promise<void> {
+  await completeWithPositionApi(apiKey, model, [{ role: 'user', content: 'Ответь одним словом: OK.' }], 80_000);
 }

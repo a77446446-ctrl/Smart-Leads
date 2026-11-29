@@ -31,7 +31,7 @@ async function readBalance(apiKey: string) {
   }
 }
 
-export async function GET() {
+export async function GET(request?: NextRequest) {
   const denied = await adminGuard();
   if (denied) return denied;
 
@@ -50,6 +50,8 @@ export async function GET() {
         error: 'Сохранённый ключ не удалось открыть. Введите ключ повторно.',
       });
     }
+
+    if (request?.nextUrl.searchParams.get('balance') === '1') return json(await readBalance(config.apiKey));
 
     const [catalog, balance] = await Promise.all([
       getPositionApiModels(config.apiKey).then(models => ({ models })).catch((error: unknown) => {

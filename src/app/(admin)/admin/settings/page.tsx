@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PositionApiSettings } from './PositionApiSettings';
+import { AI_ENABLED_KEY, AI_PROVIDER_KEY, AI_PROVIDERS, isAiProvider } from '@/lib/ai-analysis-settings';
 
 interface Setting {
   key: string;
@@ -465,7 +466,9 @@ export default function SettingsPage() {
 
       await saveKey('maks_main_channel', settings['maks_main_channel'] || '');
       await saveKey('maks_ai_api_key', settings['maks_ai_api_key'] || '');
-      await saveKey('maks_ai_enabled', settings['maks_ai_enabled'] || 'false');
+      await saveKey(AI_ENABLED_KEY, settings[AI_ENABLED_KEY] || 'false');
+      const provider = settings[AI_PROVIDER_KEY];
+      if (isAiProvider(provider)) await saveKey(AI_PROVIDER_KEY, provider);
       await saveKey('maks_spam_keywords', settings['maks_spam_keywords'] || '');
       await saveKey('maks_monetization_enabled', settings['maks_monetization_enabled'] || 'true');
       await saveKey('maks_welcome_bonus_enabled', settings['maks_welcome_bonus_enabled'] || 'true');
@@ -814,6 +817,9 @@ export default function SettingsPage() {
   };
 
   const inputClasses = "w-full bg-zinc-950 border border-zinc-700 rounded-lg py-2 pl-11 pr-4 text-xs font-medium focus:ring-1 focus:ring-black transition-all text-white placeholder:text-zinc-500 outline-none";
+  const aiEnabled = settings[AI_ENABLED_KEY] === 'true';
+  const configuredAiProvider = settings[AI_PROVIDER_KEY];
+  const aiProvider = isAiProvider(configuredAiProvider) ? configuredAiProvider : 'deepseek';
 
   if (!mounted) return null;
   if (!settingsLoaded && loadError) return <section className="space-y-4 p-6">
@@ -1082,31 +1088,61 @@ export default function SettingsPage() {
           <div className="mt-6 space-y-5 pt-5 border-t border-zinc-700">
             <div className="space-y-3">
                 <div className="flex items-center justify-between mb-3">
-                  <label className="text-[8px] font-bold text-white uppercase tracking-[0.3em] ml-1">Использовать ИИ (DeepSeek) для анализа</label>
-                  <button 
+                  <label htmlFor="ai-analysis" className="text-xs font-semibold text-white">Использовать ИИ для анализа</label>
+                  <button
+                    id="ai-analysis"
+                    type="button"
+                    role="switch"
+                    aria-checked={aiEnabled}
                     onClick={() => {
-                      setSettings({ ...settings, maks_ai_enabled: settings['maks_ai_enabled'] === 'true' ? 'false' : 'true' });
+                      setSettings({ ...settings, [AI_ENABLED_KEY]: aiEnabled ? 'false' : 'true', [AI_PROVIDER_KEY]: aiProvider });
                       setHasUnsavedChanges(true);
                     }}
                     className={cn(
                       "w-10 h-5 rounded-full flex items-center transition-colors px-1 shrink-0",
-                      settings['maks_ai_enabled'] === 'true' ? "bg-accent" : "bg-zinc-700"
+                      aiEnabled ? "bg-accent" : "bg-zinc-700"
                     )}
                   >
                     <div className={cn(
                       "w-3.5 h-3.5 rounded-full bg-black transition-transform",
-                      settings['maks_ai_enabled'] === 'true' ? "translate-x-5" : "translate-x-0"
+                      aiEnabled ? "translate-x-5" : "translate-x-0"
                     )} />
                   </button>
                 </div>
-                {settings['maks_ai_enabled'] === 'true' && (
+                <fieldset disabled={!aiEnabled} className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-700 bg-zinc-950 p-1 disabled:opacity-50">
+                  <legend className="sr-only">Провайдер ИИ</legend>
+                  {AI_PROVIDERS.map(({ id, label }) => (
+                    <label key={id} className="relative">
+                      <input
+                        type="radio"
+                        name="ai-provider"
+                        value={id}
+                        checked={aiProvider === id}
+                        className="peer sr-only"
+                        onChange={() => {
+                          setSettings({ ...settings, [AI_PROVIDER_KEY]: id });
+                          setHasUnsavedChanges(true);
+                        }}
+                      />
+                      <span className="block cursor-pointer rounded-md px-2 py-2 text-center text-xs font-semibold text-zinc-400 peer-checked:bg-accent peer-checked:text-black peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-disabled:cursor-default">
+                        {label}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+                <p className="text-xs text-zinc-400">
+                  {aiEnabled ? '«Всё» получает категории. «Целевые» получают категории и отбор заявок.' : 'В обоих режимах действуют локальные правила.'}
+                </p>
+                {aiEnabled && aiProvider === 'deepseek' && (
                   <div className="space-y-2">
-                    <label className="text-[8px] font-bold text-zinc-400 uppercase tracking-[0.3em] block ml-1">API Ключ ИИ</label>
+                    <label htmlFor="deepseek-api-key" className="block text-xs text-zinc-300">API-ключ ИИ DeepSeek</label>
                     <div className="flex gap-2">
                       <div className="relative flex-1">
                         <Key className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500" size={12} />
-                        <input 
-                          type="password" 
+                        <input
+                          id="deepseek-api-key"
+                          type="password"
+                          autoComplete="new-password"
                           value={settings['maks_ai_api_key'] || ''}
                           onChange={(e) => {
                             setSettings({ ...settings, maks_ai_api_key: e.target.value });
@@ -1123,6 +1159,7 @@ export default function SettingsPage() {
                         />
                       </div>
                       <button
+                        type="button"
                         onClick={handleVerifyAiKey}
                         disabled={verifyingAi || !settings['maks_ai_api_key']}
                         className={cn(
@@ -1144,13 +1181,13 @@ export default function SettingsPage() {
                       <p className="text-[10px] text-red-500 mt-2 px-1">{aiErrorMsg}</p>
                     )}
                     {aiStatus === 'success' && (
-                      <p className="text-[10px] text-green-500 mt-2 px-1">Ключ работает отлично. Баланс активен!</p>
+                      <p role="status" className="text-xs text-green-400">Ключ DeepSeek подтверждён.</p>
                     )}
                   </div>
                 )}
             </div>
             
-            <PositionApiSettings />
+            {aiEnabled && aiProvider === 'position-api' && <PositionApiSettings parserRunning={parserRunning} />}
 
             <div className="pt-4 border-t border-zinc-700">
               <div className="flex items-center justify-between mb-3">

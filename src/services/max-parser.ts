@@ -18,7 +18,7 @@ import { hasActionableLeadContact } from '@/lib/redact-contact';
 import { hasOnlyExpiredLeadDates } from '@/lib/lead-date';
 import { removeSourceChatLinks } from '@/lib/lead-source-link';
 import { createLeadWithDeliveries } from './bot-outbox';
-import { aiService, type ProcessedLead } from './ai';
+import { aiService, type LeadAnalyzer, type ProcessedLead } from './ai';
 import { selectMessageProcessor } from './themed-message-processor';
 import { saveParserChatResults, saveParserProgress } from './parser-chat-results';
 import { ParserWorkerProgress, stopParserWorker } from './parser-worker-progress';
@@ -310,6 +310,7 @@ async function processMessage(
   chatTitle: string,
   parseAll: boolean,
   logs: LogEntry[],
+  analyze: LeadAnalyzer['processLead'] = aiService.processLead,
 ): Promise<boolean> {
   try {
     const original = message.text.replace(/\u0000/g, '').trim();
@@ -327,7 +328,7 @@ async function processMessage(
       // В режиме «Все» анализ используется только для метаданных и не может отклонить сообщение.
       stableText = original;
       try {
-        processed = await aiService.processLead(stableText);
+        processed = await analyze(stableText, true);
       } catch (error) {
         pushLog(logs, `Обогащение сообщения недоступно, используется категория «Другое»: ${safeParserError(error)}`);
       }
@@ -353,7 +354,7 @@ async function processMessage(
         return false;
       }
 
-      processed = await aiService.processLead(cleaned);
+      processed = await analyze(cleaned);
       if (processed.isSpam) {
         await rememberFilteredMessage(fingerprint, chatUrl, message.id);
         return false;
@@ -569,6 +570,11 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
     }
     if (chats.length === 0) return { success: false, leadsCount: 0, message: 'Список чатов пуст', logs };
 
+    const analyzer = await aiService.prepare();
+    const referenceProcessor: typeof processMessage = (message, url, title, parseAll, chatLogs) =>
+      processMessage(message, url, title, parseAll, chatLogs, analyzer.processLead);
+    pushLog(logs, analyzer.status);
+
     const maxPerCycle = positiveIntEnv('PARSER_MAX_CHATS_PER_CYCLE', 100, 1, 500);
     const rawCursor = Number.parseInt(cursorSetting?.value || '0', 10);
     const cursor = Number.isFinite(rawCursor) ? Math.max(0, rawCursor) % chats.length : 0;
@@ -643,7 +649,7 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
         }
 
       let chatLeads = 0;
-      const processReceivedMessage = useThemedParser ? await selectMessageProcessor(processMessage) : processMessage;
+      const processReceivedMessage = useThemedParser ? await selectMessageProcessor(referenceProcessor, analyzer) : referenceProcessor;
       for (const message of worker.messages) {
         if (await processReceivedMessage(message, chatUrl, title, item.chat.parseAll, logs)) {
           leadsCount += 1;
@@ -677,6 +683,8 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
       update: { value: String(nextCursor) },
       create: { key: 'maks_parser_cursor', value: String(nextCursor) },
     });
+    const analysisSummary = analyzer.summary();
+    if (analysisSummary) pushLog(logs, analysisSummary);
     pushLog(logs, `Готово. Лидов: ${leadsCount}; ошибок чатов: ${failedChats}`);
     if (failedChats > 0) {
       const errorLog = logs.slice().reverse().find(l => l.msg.includes('ERROR') || l.msg.includes('TIMEOUT') || l.msg.includes('PROXY') || l.msg.includes('AUTH') || l.msg.includes('Ошибка'));

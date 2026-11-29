@@ -23,6 +23,14 @@ export function originalBeforeRecovery(file, source) {
     ['        report_stage("закрытие браузера")\n', ''],
     ['    main()\n', '    main()'],
   ] : [
+    // Выбор провайдера добавляет только точки анализа и записи результата в журнал.
+    ["import { aiService, type LeadAnalyzer, type ProcessedLead } from './ai';", "import { aiService, type ProcessedLead } from './ai';"],
+    ["  analyze: LeadAnalyzer['processLead'] = aiService.processLead,\n", ''],
+    ['await analyze(stableText, true)', 'await aiService.processLead(stableText)'],
+    ['await analyze(cleaned)', 'await aiService.processLead(cleaned)'],
+    ['\n    const analyzer = await aiService.prepare();\n    const referenceProcessor: typeof processMessage = (message, url, title, parseAll, chatLogs) =>\n      processMessage(message, url, title, parseAll, chatLogs, analyzer.processLead);\n    pushLog(logs, analyzer.status);\n', ''],
+    ['      const processReceivedMessage = useThemedParser ? await selectMessageProcessor(referenceProcessor, analyzer) : referenceProcessor;', '      const processReceivedMessage = useThemedParser ? await selectMessageProcessor(processMessage) : processMessage;'],
+    ['    const analysisSummary = analyzer.summary();\n    if (analysisSummary) pushLog(logs, analysisSummary);\n', ''],
     ['  sync: async (reservedLease?: string): Promise<SyncResult> => {', '  sync: async (): Promise<SyncResult> => {'],
     ['    const leaseToken = reservedLease ?? await acquireParserLease();', '    const leaseToken = await acquireParserLease();'],
     ["    const heartbeat = setInterval(() => {\n      void refreshParserLease(leaseToken).catch(() => console.error('[ПАРСЕР] Не удалось продлить блокировку прохода'));\n    }, 60_000);\n", ''],

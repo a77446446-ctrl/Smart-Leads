@@ -11,12 +11,16 @@ import * as content from '../src/lib/lead-content.ts';
 import * as moderation from '../src/lib/lead-moderation.ts';
 
 const rules = [{ id: 'cleaning', slug: 'cleaning', name: 'Уборка', active: true, plusKeywords: 'уборщица, уборка', minusKeywords: 'обучение', leadPrice: 100 }];
+const aiSettings = loadTs('src/lib/ai-analysis-settings.ts', {});
+const completions = loadTs('src/lib/ai-chat-completion.ts', {});
+const secrets = loadTs('src/lib/security/secret-mask.ts', {});
+const position = loadTs('src/lib/position-api.ts', { 'server-only': {}, '@/lib/ai-chat-completion': completions });
 
-function harness({ categories = rules, aiFailure = false, processed = null } = {}) {
+function harness({ categories = rules, aiFailure = false, processed = null, settings = {} } = {}) {
   const leads = [];
   const seen = new Set();
   const prisma = {
-    setting: { findUnique: async () => null },
+    setting: { findMany: async ({ where }) => where.key.in.filter(key => Object.hasOwn(settings, key)).map(key => ({ key, value: settings[key] })) },
     category: {
       findMany: async ({ where }) => categories.filter(category => !where.active || category.active),
       findFirst: async ({ where }) => categories.find(category => where.OR.some(rule => rule.slug === category.slug || rule.name === category.name)) || null,
@@ -31,6 +35,8 @@ function harness({ categories = rules, aiFailure = false, processed = null } = {
   const { aiService } = loadTs('src/services/ai.ts', {
     '@/lib/prisma': { prisma }, '@/lib/lead-category': categoryRules, '@/lib/lead-title': titles,
     '@/lib/redact-contact': contacts, '@/lib/lead-content': content, '@/lib/lead-moderation': moderation,
+    '@/lib/ai-analysis-settings': aiSettings, '@/lib/ai-chat-completion': completions,
+    '@/lib/position-api': position, '@/lib/security/secret-mask': secrets,
   });
   const api = loadTs('src/services/max-parser.ts', {
     './parser-chat-results': { saveParserChatResults: async () => {}, saveParserProgress: async () => {} },
@@ -43,13 +49,15 @@ function harness({ categories = rules, aiFailure = false, processed = null } = {
     '@/lib/python-runtime': {}, '@/lib/redact-contact': contacts, '@/lib/lead-date': dates,
     '@/lib/lead-source-link': sourceLinks,
     './bot-outbox': { createLeadWithDeliveries: async lead => { leads.push(lead); } },
-    './ai': { aiService: { processLead: text => {
-      if (aiFailure) throw new Error('Тестовая недоступность анализа');
-      return processed || aiService.processLead(text);
-    } } },
+    './ai': { aiService },
   }, 'export const processMessageForTest = processMessage;');
   const logs = [];
-  return { leads, seen, logs, run: (text, parseAll = false, id = 'message-1') => api.processMessageForTest({ text, id }, 'https://max.ru/test_source', 'Тестовый чат', parseAll, logs) };
+  return { leads, seen, logs, prepare: aiService.prepare, run: (text, parseAll = false, id = 'message-1', analyzer) => api.processMessageForTest(
+    { text, id }, 'https://max.ru/test_source', 'Тестовый чат', parseAll, logs, analyzer?.processLead ?? ((rawText, all) => {
+      if (aiFailure) throw new Error('Тестовая недоступность анализа');
+      return processed || aiService.processLead(rawText, all);
+    }),
+  ) };
 }
 
 test('Целевые: совпавшая заявка сохраняется один раз и передаётся в доставку', async () => {
@@ -100,4 +108,81 @@ test('Целевые сохраняют проверки контактов, а�
   const all = harness();
   assert.equal(await all.run('Сообщение удалено', true), false);
   assert.equal(all.leads.length, 0);
+});
+
+test('каждый выбранный провайдер анализирует оба режима, а оценка отклоняет сообщение только в Целевых', async t => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push(url);
+    const request = JSON.parse(options.body);
+    assert.equal(request.model, expected.model);
+    assert.equal(options.headers.Authorization, `Bearer ${expected.apiKey}`);
+    assert.equal(options.redirect, 'error');
+    const input = JSON.parse(request.messages[1].content);
+    assert.equal(input.hasContact, true);
+    assert.doesNotMatch(input.text, /999 123/);
+    const relevant = !input.text.includes('Поболтаем');
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify({ category: 'cleaning', isRelevant: relevant, isSpam: false, score: 91 }) } }],
+      usage: { total_tokens: 117 },
+    });
+  });
+  const oldSecret = process.env.AUTH_SESSION_SECRET;
+  process.env.AUTH_SESSION_SECRET = 'parser-analysis-test-session-secret-123456';
+  t.after(() => {
+    if (oldSecret === undefined) delete process.env.AUTH_SESSION_SECRET;
+    else process.env.AUTH_SESSION_SECRET = oldSecret;
+  });
+  const keys = { maks_ai_api_key: 'sk-test-deepseek', [secrets.POSITION_API_SETTING_KEY]: position.encryptPositionApiConfig({ apiKey: 'sk-test-position', model: 'deepseek-v4-pro' }) };
+  const calls = [];
+  let expected;
+  const text = 'Поболтаем об уборке, телефон +7 999 123-45-67';
+  const disabled = harness({ settings: { ...keys, maks_ai_enabled: 'false', maks_ai_provider: 'position-api' } });
+  const disabledAnalyzer = await disabled.prepare();
+  assert.equal(await disabled.run(text, false, 'local', disabledAnalyzer), true);
+  assert.equal(await disabled.run('Обсуждение без контактов', true, 'public', disabledAnalyzer), true);
+  assert.equal(disabledAnalyzer.summary(), null);
+  assert.equal(calls.length, 0);
+
+  for (const [provider, apiKey, model, url] of [
+    ['deepseek', 'sk-test-deepseek', 'deepseek-flash', 'https://api.deepseek.com/chat/completions'],
+    ['position-api', 'sk-test-position', 'deepseek-v4-pro', 'https://positionapi.top/v1/chat/completions'],
+  ]) {
+    expected = { apiKey, model };
+    calls.length = 0;
+    const app = harness({ settings: { ...keys, maks_ai_enabled: 'true', maks_ai_provider: provider } });
+    const analyzer = await app.prepare();
+    assert.equal(analyzer.enabled, true);
+    assert.equal(await app.run(text, false, 'target', analyzer), false);
+    assert.equal(await app.run(text, true, 'all', analyzer), true);
+    assert.equal(await app.run(text, true, 'all', analyzer), false);
+    const request = 'После ремонта нужно привести помещение в порядок, +7 999 123-45-67';
+    assert.equal(await app.run(request, false, 'relevant', analyzer), true);
+    assert.equal(await app.run('Нужна помощь с уборкой, без контакта', false, 'no-contact', analyzer), false);
+    assert.deepEqual(calls, [url, url, url]);
+    assert.equal(app.leads[0].rawText, text);
+    assert.deepEqual(app.leads.map(lead => lead.categoryId), ['cleaning', 'cleaning']);
+    assert.match(analyzer.summary(), /запросов 3, разобрано 3, токенов модели по ответам: 351/);
+  }
+});
+
+test('ошибка выбранного провайдера завершает проход локально и сохраняет исключающие слова', async t => {
+  const settings = { maks_ai_enabled: 'true', maks_ai_provider: 'deepseek', maks_ai_api_key: 'sk-test-deepseek' };
+  const calls = [];
+  let fails = false;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push(url);
+    if (fails) return new Response(null, { status: 503 });
+    assert.doesNotMatch(JSON.parse(options.body).messages[0].content, /"id":"cleaning"/);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ category: 'cleaning', isRelevant: true, isSpam: false, score: 91 }) } }] });
+  });
+  const app = harness({ settings });
+  const analyzer = await app.prepare();
+  assert.equal(await app.run('Требуется уборщица, обучение обязательно, +7 999 123-45-67', false, 'excluded', analyzer), true);
+  assert.equal(app.leads[0].categoryId, 'other');
+  fails = true;
+  assert.equal(await app.run('Требуется уборщица в офис +7 999 123-45-67', false, 'first', analyzer), true);
+  assert.equal(await app.run('Требуется уборщица на склад +7 999 123-45-67', true, 'fallback', analyzer), true);
+  assert.deepEqual(calls, Array(2).fill(aiSettings.DEEPSEEK_COMPLETIONS_URL));
+  assert.deepEqual(app.leads.slice(1).map(lead => lead.categoryId), ['cleaning', 'cleaning']);
+  assert.match(analyzer.summary(), /запросов 2, разобрано 0.*локальные правила/);
 });

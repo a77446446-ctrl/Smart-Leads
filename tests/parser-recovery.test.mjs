@@ -129,6 +129,7 @@ test('после восстановления текста очередь про
       return { ...snapshot, error: processed.length === 1 ? 'Текст сохранён; медиа прерваны' : undefined };
     },
     persistParserSessionFile: async () => {}, recordAccountResult: async (_account, result) => results.push(result.status),
+    aiService: { prepare: async () => ({ status: 'ИИ выключен', processLead: async () => ({}), summary: () => null }) },
     selectMessageProcessor: async () => { assert.fail('Подключился тематический обработчик'); }, processMessage: async () => true,
     safeParserError: String, failedWorker: () => { throw new Error('Непредвиденная ошибка worker'); },
     pushLog: (logs, msg) => logs.push({ msg }), saveChats: async rows => saved.push(JSON.parse(JSON.stringify(rows))),
