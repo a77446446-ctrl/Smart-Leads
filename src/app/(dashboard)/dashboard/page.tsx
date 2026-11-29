@@ -18,6 +18,7 @@ export default function DashboardPage() {
   const [theme, setTheme] = useState<ApplicationThemeId | null>(null);
   const presentation = themePresentation(theme);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [activeCity, setActiveCity] = useState('all');
   const [cityOpen, setCityOpen] = useState(false);
@@ -32,17 +33,21 @@ export default function DashboardPage() {
       if (showLoading) setLoading(true);
       const leadQuery = focusedLeadId ? `&leadId=${encodeURIComponent(focusedLeadId)}` : '';
       const response = await fetch(`/api/leads?status=NEW&take=200${leadQuery}`, { signal: AbortSignal.timeout(12000) });
+      if (response.status === 401) {
+        setLeads([]);
+        setLoadError('Сессия истекла. Войдите снова, чтобы открыть ленту.');
+        return;
+      }
       if (!response.ok) throw new Error(`Сервер вернул ${response.status}`);
       const data = await response.json();
-      if (Array.isArray(data)) {
-        const savedTheme = response.headers.get('X-Application-Theme') ?? (focusedLeadId ? data[0]?.publicationTheme : null);
-        setTheme(isApplicationThemeId(savedTheme) ? savedTheme : null);
-        setLeads(data);
-      } else {
-        console.error('API returned non-array:', data);
-      }
+      if (!Array.isArray(data)) throw new Error('Сервер вернул неожиданный формат ленты.');
+      const savedTheme = response.headers.get('X-Application-Theme') ?? (focusedLeadId ? data[0]?.publicationTheme : null);
+      setTheme(isApplicationThemeId(savedTheme) ? savedTheme : null);
+      setLeads(data);
+      setLoadError('');
     } catch (error) {
-      console.error('Failed to fetch leads', error);
+      console.error('[ЛЕНТА] Ошибка загрузки:', error);
+      setLoadError('Не удалось обновить ленту. Попробуйте ещё раз.');
     } finally {
       leadsRequestRef.current = false;
       if (showLoading) setLoading(false);
@@ -98,12 +103,13 @@ export default function DashboardPage() {
     return city ? [city] : [];
   }))).sort((left, right) => left.localeCompare(right, 'ru'));
 
+  const query = searchQuery.trim().toLowerCase();
   const filteredLeads = leads.filter(l => {
     const matchesCat = activeCategory === 'all' || l.category?.name === activeCategory;
     const matchesCity = activeCity === 'all' || knownLeadCity(l.city) === activeCity;
-    const matchesSearch = l.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          l.rawText.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          l.city.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch = !query || [l.title, l.rawText, l.city].some(value =>
+      typeof value === 'string' && value.toLowerCase().includes(query),
+    );
     return matchesCat && matchesCity && matchesSearch;
   });
 
@@ -194,21 +200,22 @@ export default function DashboardPage() {
       <div className="space-y-4">
         <div className="flex justify-between items-center px-1">
           <h2 className="text-sm font-black text-black/50 uppercase tracking-widest">{theme ? presentation.feedTitle : 'Свежие лиды'}</h2>
-          <button onClick={() => fetchLeads(true)} className="text-black text-xs font-black flex items-center gap-1 hover:text-black/70 transition-colors">
+          <button onClick={() => fetchLeads(true)} disabled={loading} className="text-black text-xs font-black flex items-center gap-1 hover:text-black/70 transition-colors disabled:opacity-50">
             <Filter size={14} />
             {theme ? presentation.refreshLabel : 'Обновить'}
           </button>
         </div>
 
-        {loading ? (
+        {loadError && <p role="alert" className="border border-red-700 px-4 py-3 text-sm text-red-800">{loadError}</p>}
+        {loading && leads.length === 0 ? (
           <div className="flex justify-center py-20"><Loader2 className="animate-spin text-accent" size={32} /></div>
         ) : filteredLeads.length > 0 ? (
           filteredLeads.map((lead) => (
             <LeadCard key={lead.id} lead={lead} onBuy={handleBuyLead} highlighted={lead.id === focusedLeadId} feedTheme={theme} />
           ))
-        ) : (
+        ) : !loadError && (
           <div className="text-center py-20 text-zinc-500">
-            {presentation.emptyTitle}
+            {leads.length > 0 ? 'По выбранным фильтрам ничего не найдено' : presentation.emptyTitle}
           </div>
         )}
         

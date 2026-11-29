@@ -146,25 +146,25 @@ async function completeDirectly(
 
 class AiAnalysisError extends Error {}
 
-function resolveProvider(settings: Map<string, string>): AnalysisProvider | null {
+function resolveProvider(settings: Map<string, string>): AnalysisProvider | { missing: string } | null {
   if (settings.get(AI_ENABLED_KEY) !== 'true') return null;
 
   const selected = settings.get(AI_PROVIDER_KEY);
   if (selected === 'position-api') {
     const encrypted = settings.get(POSITION_API_SETTING_KEY);
-    if (!encrypted) return null;
+    if (!encrypted) return { missing: 'PositionAPI · сохраните API-ключ.' };
     try {
       const { apiKey, model } = decryptPositionApiConfig(encrypted);
-      if (!model) return null;
+      if (!model) return { missing: 'PositionAPI · выберите и сохраните модель.' };
       return {
         label: 'PositionAPI · ' + model,
         complete: messages => completeWithPositionApi(apiKey, model, messages),
       };
     } catch {
-      return null;
+      return { missing: 'PositionAPI · сохранённый ключ не удалось открыть. Подключите его повторно.' };
     }
   }
-  if (selected && selected !== 'deepseek') return null;
+  if (selected && selected !== 'deepseek') return { missing: 'Выберите провайдера ИИ и сохраните настройки.' };
 
   const savedKey = settings.get('maks_ai_api_key')?.trim();
   const legacyOpenAiKey = !selected && !savedKey ? process.env.OPENAI_API_KEY?.trim() : undefined;
@@ -179,7 +179,7 @@ function resolveProvider(settings: Map<string, string>): AnalysisProvider | null
   return deepseekKey ? {
     label: 'DeepSeek · ' + DEEPSEEK_MODEL,
     complete: messages => completeDirectly(DEEPSEEK_COMPLETIONS_URL, deepseekKey, DEEPSEEK_MODEL, messages),
-  } : null;
+  } : { missing: 'DeepSeek · сохраните API-ключ.' };
 }
 
 function buildAnalysisMessages(text: string, categories: LeadCategoryRule[], theme: string | undefined): AiChatMessage[] {
@@ -249,10 +249,11 @@ async function prepareLeadAnalyzer(): Promise<LeadAnalyzer> {
   ]);
   const settings = new Map(rows.map(({ key, value }) => [key, value] as const));
   const theme = APPLICATION_THEMES.find(item => item.id === settings.get(APPLICATION_THEME_SETTING_KEY))?.name;
-  const provider = resolveProvider(settings);
+  const resolution = resolveProvider(settings);
+  const provider = resolution && 'complete' in resolution ? resolution : null;
   const status = provider ? 'ИИ включён · ' + provider.label + ' · активных рубрик: ' + categories.filter(category => category.slug !== 'other').length
-    : settings.get(AI_ENABLED_KEY) === 'true'
-      ? 'ИИ включён, но ключ или модель недоступны. Используются локальные правила.'
+    : resolution && 'missing' in resolution
+      ? 'ИИ включён · ' + resolution.missing + ' В этом проходе используются локальные правила.'
       : 'ИИ выключен. Используются локальные правила.';
   let requests = 0;
   let analyzed = 0;

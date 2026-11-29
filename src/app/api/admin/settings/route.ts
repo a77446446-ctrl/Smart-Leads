@@ -8,6 +8,14 @@ import { AI_ENABLED_KEY, AI_PROVIDER_KEY, isAiProvider } from '@/lib/ai-analysis
 
 export const dynamic = 'force-dynamic';
 
+async function readActiveTargetChats() {
+  const chats = await prisma.targetChat.findMany({
+    where: { active: true, status: 'ACTIVE' },
+    select: { url: true, parseAll: true },
+  });
+  return { id: 'runtime-active-target-chats', key: 'maks_active_target_chats', value: JSON.stringify(chats) };
+}
+
 export async function GET(request?: NextRequest) {
   const denied = await adminGuard();
   if (denied) return denied;
@@ -23,15 +31,16 @@ export async function GET(request?: NextRequest) {
       runtimeSettings.push({ key: 'syncing', value: String(Boolean(activeRun)) });
       return NextResponse.json(runtimeSettings, { headers: { 'Cache-Control': 'no-store' } });
     }
+    const view = request?.nextUrl.searchParams.get('view');
+    if (view === 'target-chats') {
+      return NextResponse.json([await readActiveTargetChats()], { headers: { 'Cache-Control': 'no-store' } });
+    }
     const [settings, activeTargetChats] = await Promise.all([
       prisma.setting.findMany({ where: { key: { not: POSITION_API_SETTING_KEY } } }),
-      prisma.targetChat.findMany({
-      where: { active: true, status: 'ACTIVE' },
-      select: { url: true, parseAll: true },
-      }),
+      view === 'base' ? null : readActiveTargetChats(),
     ]);
     const displaySettings = settings.filter((setting) => setting.key !== 'maks_active_target_chats' && setting.key !== APPLICATION_THEME_SETTING_KEY && !isInstanceSettingKey(setting.key));
-    displaySettings.push({ id: 'runtime-active-target-chats', key: 'maks_active_target_chats', value: JSON.stringify(activeTargetChats) });
+    if (activeTargetChats) displaySettings.push(activeTargetChats);
     return NextResponse.json(displaySettings.map((setting) =>
       isSecretSettingKey(setting.key) ? { ...setting, value: SECRET_MASK } : setting,
     ), { headers: { 'Cache-Control': 'no-store' } });

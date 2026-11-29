@@ -8,6 +8,7 @@ test('сохранённые настройки и чат загружаются
   const secrets = loadTs('src/lib/security/secret-mask.ts', {});
   const rows = new Map([[secrets.POSITION_API_SETTING_KEY, 'шифротекст']]);
   let lockedUntil = 0;
+  let targetReads = 0;
   const prisma = {
     setting: {
       findMany: async ({ where }) => [...rows]
@@ -20,7 +21,10 @@ test('сохранённые настройки и чат загружаются
         return { id: where.key, key: where.key, value };
       },
     },
-    targetChat: { findMany: async () => [] },
+    targetChat: { findMany: async () => {
+      targetReads += 1;
+      return [{ url: 'https://web.max.ru/a/#@discovered', parseAll: false }];
+    } },
     parserLease: { findFirst: async ({ where }) => {
       assert.equal(where.id, 'max-parser');
       return lockedUntil > where.lockedUntil.gt.getTime() ? { id: where.id } : null;
@@ -55,6 +59,17 @@ test('сохранённые настройки и чат загружаются
   assert.deepEqual(JSON.parse(loaded.maks_parsing_chats), chat);
   assert.equal(loaded.maks_parser_auto, 'true');
   assert.equal(loaded.maks_parser_interval, '300');
+  assert.equal(targetReads, 1);
+  const base = await route.GET({ nextUrl: new URL('https://app.example/api/admin/settings?view=base') });
+  const baseRows = Object.fromEntries((await base.json()).map(row => [row.key, row.value]));
+  assert.deepEqual(JSON.parse(baseRows.maks_parsing_chats), chat);
+  assert.equal(baseRows.maks_active_target_chats, undefined);
+  assert.equal(targetReads, 1);
+  const registry = await route.GET({ nextUrl: new URL('https://app.example/api/admin/settings?view=target-chats') });
+  const registryRows = await registry.json();
+  assert.equal(registryRows.length, 1);
+  assert.equal(registryRows[0].key, 'maks_active_target_chats');
+  assert.deepEqual(JSON.parse(registryRows[0].value), [{ url: 'https://web.max.ru/a/#@discovered', parseAll: false }]);
 
   const runtime = async () => {
     const result = await route.GET({ nextUrl: new URL('https://app.example/api/admin/settings?runtime=true') });

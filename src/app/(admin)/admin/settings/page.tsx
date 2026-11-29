@@ -117,6 +117,7 @@ export default function SettingsPage() {
   const [clock, setClock] = useState(() => Date.now());
   const nextRunSeconds = lastParserRun > 0 ? Math.max(0, Math.ceil((lastParserRun + parseInterval * 1000 - clock) / 1000)) : 0;
   const [settings, setSettings] = useState<Record<string, string>>({});
+  const [targetChats, setTargetChats] = useState<string>();
   const [newChat, setNewChat] = useState('');
   const [parsingChats, setParsingChats] = useState<Chat[]>([]);
   const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle');
@@ -262,6 +263,21 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (!settingsLoaded) return;
+    const controller = new AbortController();
+    fetch('/api/admin/settings?view=target-chats', {
+      cache: 'no-store',
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+    }).then(async (response) => {
+      if (!response.ok) return;
+      const rows = await response.json() as Setting[];
+      const registry = rows.find(row => row.key === 'maks_active_target_chats');
+      if (!controller.signal.aborted && registry) setTargetChats(registry.value);
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [settingsLoaded]);
+
+  useEffect(() => {
+    if (!settingsLoaded) return;
     const refresh = () => { if (!document.hidden) void fetchSettings(true); };
     refresh();
     const interval = setInterval(refresh, 5000);
@@ -275,9 +291,10 @@ export default function SettingsPage() {
   const fetchSettings = async (silent = false) => {
     if (settingsRequestRef.current) return;
     settingsRequestRef.current = true;
+    if (!silent) setLoading(true);
     try {
-      const url = silent ? '/api/admin/settings?runtime=true' : '/api/admin/settings';
-      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+      const url = silent ? '/api/admin/settings?runtime=true' : '/api/admin/settings?view=base';
+      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(silent ? 12_000 : 25_000) });
       if (!res.ok) throw new Error(res.status === 401 ? 'Сессия истекла. Войдите повторно.' : res.status === 403 ? 'Нет доступа к настройкам администратора.' : `Не удалось прочитать настройки: сервер вернул ${res.status}. Повторите загрузку.`);
       const data: Setting[] = await res.json();
       if (!Array.isArray(data)) throw new Error('Сервер не вернул настройки');
@@ -385,7 +402,7 @@ export default function SettingsPage() {
         settingsLoadedRef.current = false;
         setSettingsLoaded(false);
         setLoadError(error instanceof Error && error.name === 'TimeoutError'
-          ? 'Сервер не ответил за 12 секунд. Данные не изменены. Повторите загрузку.'
+          ? 'Сервер не ответил за 25 секунд. Повторите загрузку настроек.'
           : error instanceof Error ? error.message : 'Не удалось загрузить настройки. Повторите загрузку.');
       }
     }
@@ -788,13 +805,16 @@ export default function SettingsPage() {
   const aiEnabled = settings[AI_ENABLED_KEY] === 'true';
   const configuredAiProvider = settings[AI_PROVIDER_KEY];
   const aiProvider = isAiProvider(configuredAiProvider) ? configuredAiProvider : 'deepseek';
+  const targetedChatsEnabled = hasTargetedChats(parsingChats, targetChats);
 
   if (!mounted) return null;
   if (!settingsLoaded && loadError) return <section className="space-y-4 p-6">
     <h1 className="text-lg font-bold">Настройки</h1>
     <p role="alert" className="text-red-400">{loadError}</p>
-    <p className="text-sm text-zinc-400">Очередь чатов пока не загружена. Её содержимое и аккаунты нельзя определить по этой ошибке.</p>
-    <button type="button" onClick={() => void fetchSettings()} className="rounded bg-accent px-4 py-2 text-black">Повторить загрузку</button>
+    <p className="text-sm text-zinc-400">Сохранённые настройки и очередь чатов пока не загружены.</p>
+    <button type="button" disabled={loading} onClick={() => void fetchSettings()} className="rounded bg-accent px-4 py-2 text-black disabled:opacity-60">
+      {loading ? 'Загружаем…' : 'Повторить загрузку'}
+    </button>
   </section>;
   if (loading) return <div className="flex items-center justify-center h-full"><Loader2 className="animate-spin text-accent" size={32} /></div>;
 
@@ -1094,7 +1114,10 @@ export default function SettingsPage() {
                           setAiSelectionDirty(true);
                         }}
                       />
-                      <span className="block cursor-pointer rounded-md px-2 py-2 text-center text-xs font-semibold text-zinc-400 peer-checked:bg-accent peer-checked:text-black peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-disabled:cursor-default">
+                      <span className={cn(
+                        'block cursor-pointer rounded-md px-2 py-2 text-center text-xs font-semibold peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-disabled:cursor-default',
+                        aiProvider === id ? 'bg-accent text-black' : 'text-zinc-400',
+                      )}>
                         {label}
                       </span>
                     </label>
@@ -1226,7 +1249,7 @@ export default function SettingsPage() {
                 <ShieldCheck className="absolute left-4 top-3 text-zinc-500" size={12} />
                 <textarea 
                   value={settings['maks_spam_keywords'] || ''}
-                  disabled={!hasTargetedChats(parsingChats, settings['maks_active_target_chats'])}
+                  disabled={!targetedChatsEnabled}
                   aria-describedby="spam-filter-help"
                   onChange={(e) => {
                     setSettings({ ...settings, maks_spam_keywords: e.target.value });
@@ -1237,8 +1260,9 @@ export default function SettingsPage() {
                 />
               </div>
               <p className="text-[9px] text-zinc-500 ml-1 leading-relaxed font-bold mt-2 shrink-0">
-                <span id="spam-filter-help">{hasTargetedChats(parsingChats, settings['maks_active_target_chats'])
+                <span id="spam-filter-help">{targetedChatsEnabled
                   ? 'Применяется только к чатам в режиме «ЦЕЛЕВЫЕ». Вводите слова через запятую.'
+                  : targetChats === undefined ? 'Режимы чатов из поиска пока не загружены.'
                   : 'Не применяется: нет чатов в режиме «ЦЕЛЕВЫЕ». Стоп-слова сохранены.'}</span>
               </p>
             </div>

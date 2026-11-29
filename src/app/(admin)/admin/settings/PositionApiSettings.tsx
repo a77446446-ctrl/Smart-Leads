@@ -196,6 +196,10 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
         </button>
       </div>
 
+      {settings && !settings.configured && <p className="text-xs text-amber-300">Сохраните ключ, чтобы подключить PositionAPI к парсингу.</p>}
+      {settings?.configured && !settings.model && !settings.error && (
+        <p className="text-xs text-amber-300">Ключ подключён. Выберите модель и нажмите «Сохранить модель», чтобы ИИ использовался при парсинге.</p>
+      )}
       {settings?.configured && (
         <>
           <label htmlFor="position-api-model" className="block text-xs text-zinc-300">Модель</label>

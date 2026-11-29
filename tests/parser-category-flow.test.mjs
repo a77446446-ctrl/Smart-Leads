@@ -190,6 +190,32 @@ test('ошибка выбранного провайдера завершает 
   assert.match(analyzer.summary(), /запросов 2, разобрано 0.*локальные правила/);
 });
 
+test('журнал различает отсутствующий ключ, несохранённую модель и ошибку чтения ключа', async t => {
+  const oldSecret = process.env.AUTH_SESSION_SECRET;
+  process.env.AUTH_SESSION_SECRET = 'parser-position-diagnostics-session-secret';
+  t.after(() => {
+    if (oldSecret === undefined) delete process.env.AUTH_SESSION_SECRET;
+    else process.env.AUTH_SESSION_SECRET = oldSecret;
+  });
+  const requests = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Без готовой настройки сетевых запросов быть не должно');
+  });
+  const base = { maks_ai_enabled: 'true', maks_ai_provider: 'position-api' };
+  for (const [stored, message] of [
+    [undefined, /сохраните API-ключ/],
+    [position.encryptPositionApiConfig({ apiKey: 'sk-test-position', model: null }), /выберите и сохраните модель/],
+    ['повреждённая запись', /сохранённый ключ не удалось открыть/],
+  ]) {
+    const settings = stored ? { ...base, [secrets.POSITION_API_SETTING_KEY]: stored } : base;
+    const analyzer = await harness({ settings }).prepare();
+    assert.equal(analyzer.enabled, false);
+    assert.match(analyzer.status, /PositionAPI/);
+    assert.match(analyzer.status, message);
+    assert.equal((await analyzer.processLead('Нужна уборщица в офис', true)).analyzedByAi, undefined);
+  }
+  assert.equal(requests.mock.callCount(), 0);
+});
+
 test('PositionAPI получает профессию в описании и сохраняет рубрику и город для обоих режимов', async t => {
   const oldSecret = process.env.AUTH_SESSION_SECRET;
   process.env.AUTH_SESSION_SECRET = 'parser-welding-test-session-secret-123456';
