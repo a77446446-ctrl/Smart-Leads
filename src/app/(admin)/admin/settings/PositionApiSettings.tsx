@@ -11,6 +11,8 @@ interface SettingsResponse {
   configured: boolean;
   model: string | null;
   models: string[];
+  keyUnreadable?: boolean;
+  modelTestedAt?: string | null;
   error?: string;
   balance?: PositionApiBalance | null;
   balanceError?: string;
@@ -19,6 +21,9 @@ interface SettingsResponse {
 type Action = 'connect' | 'connect-with-model' | 'save-model' | 'test-model' | 'refresh-balance';
 type BalanceResponse = Pick<SettingsResponse, 'balance' | 'balanceError'>;
 const formatTokens = new Intl.NumberFormat('ru-RU');
+const formatVerification = new Intl.DateTimeFormat('ru-RU', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Moscow',
+});
 
 function mergeBalance(current: SettingsResponse | null, { balance, balanceError }: BalanceResponse) {
   return current ? { ...current, balance: balanceError ? current.balance : balance, balanceError } : current;
@@ -32,7 +37,11 @@ async function readResponse<T>(response: Response): Promise<T> {
   return data as T;
 }
 
-export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRunning: boolean; lastParserRun: number }) {
+export function PositionApiSettings({ parserRunning, lastParserRun, providerSaved }: {
+  parserRunning: boolean;
+  lastParserRun: number;
+  providerSaved: boolean;
+}) {
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('');
@@ -40,6 +49,7 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
   const [action, setAction] = useState<Action | null>(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [manualModelAllowed, setManualModelAllowed] = useState(false);
   const balanceRefreshPending = useRef(false);
   const observedParserRun = useRef(lastParserRun);
   const configured = settings?.configured;
@@ -108,11 +118,12 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: AbortSignal.timeout(testsModel ? 90_000 : 15_000),
-            body: JSON.stringify({ action: nextAction, model, ...(replacesKey ? { apiKey } : {}) }),
+            body: JSON.stringify({ action: nextAction, model: model.trim(), ...(replacesKey ? { apiKey } : {}) }),
           });
 
       if (nextAction === 'test-model') {
-        const { totalTokens } = await readResponse<{ success: true; totalTokens?: number | null }>(response);
+        const { totalTokens, modelTestedAt } = await readResponse<{ totalTokens?: number | null; modelTestedAt: string }>(response);
+        setSettings(current => current ? { ...current, modelTestedAt } : current);
         balanceRefreshPending.current = true;
         setStatus(typeof totalTokens === 'number'
           ? `Модель ответила. Токенов в отчёте модели — ${formatTokens.format(totalTokens)}.`
@@ -126,11 +137,18 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
         return;
       }
 
+      if (nextAction === 'connect' && !response.ok) {
+        const data = await response.json().catch(() => null);
+        setManualModelAllowed(data?.canTestModel === true);
+        throw new Error(data?.error || 'Не удалось проверить ключ.');
+      }
+
       const data = await readResponse<SettingsResponse & { totalTokens?: number | null }>(response);
       setSettings(current => nextAction === 'save-model' ? { ...current, error: undefined, ...data } : data);
       setModel(data.model ?? '');
       if (replacesKey) {
         setApiKey('');
+        setManualModelAllowed(false);
         if (nextAction === 'connect-with-model') {
           balanceRefreshPending.current = true;
           setStatus(typeof data.totalTokens === 'number'
@@ -154,6 +172,9 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
   const disabled = loading || action !== null;
   const hasModels = Boolean(settings?.models.length);
   const balance = settings?.balance;
+  const manualModel = hasNewKey && manualModelAllowed && !hasModels && !settings?.model;
+  const testsNewKey = hasNewKey && Boolean(model.trim());
+  const modelTestedAt = Date.parse(settings?.modelTestedAt ?? '');
 
   return (
     <section className="space-y-3 border-t border-zinc-700 pt-4" aria-labelledby="position-api-title">
@@ -162,8 +183,8 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
           PositionAPI
         </h2>
         {settings?.configured && (
-          <span className={settings.error || hasNewKey ? 'text-xs text-zinc-400' : 'text-xs text-green-400'}>
-            {hasNewKey ? 'Новый ключ ещё не сохранён' : settings.error ? 'Ключ сохранён' : 'Ключ проверен'}
+          <span className={settings.keyUnreadable ? 'text-xs text-amber-300' : 'text-xs text-zinc-300'}>
+            {hasNewKey ? 'Новый ключ ещё не сохранён' : settings.keyUnreadable ? 'Подключите ключ повторно' : 'Ключ сохранён'}
           </span>
         )}
       </div>
@@ -177,49 +198,87 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
           value={apiKey}
           onChange={(event) => {
             setApiKey(event.target.value);
+            if (!event.target.value.trim() && manualModel) {
+              setManualModelAllowed(false);
+              setModel(settings?.model ?? '');
+            }
             setError('');
             setStatus('');
           }}
           autoComplete="new-password"
           spellCheck={false}
           maxLength={512}
-          placeholder={settings?.configured ? 'Введите новый ключ для замены' : 'sk-…'}
+          placeholder={settings?.configured ? '••••••••••••' : 'sk-…'}
           disabled={disabled}
         />
         <button
           type="button"
           className={buttonClass}
           disabled={disabled || !hasNewKey}
-          onClick={() => void submit('connect')}
+          onClick={() => void submit(testsNewKey ? 'connect-with-model' : 'connect')}
         >
-          {action === 'connect' ? 'Проверяем…' : 'Проверить и сохранить'}
+          {action === 'connect' || action === 'connect-with-model' ? 'Проверяем…'
+            : testsNewKey ? 'Проверить модель и сохранить ключ' : 'Проверить и сохранить'}
         </button>
       </div>
 
+      {settings?.configured && !hasNewKey && <p className="text-xs text-zinc-400">Чтобы заменить ключ, вставьте новый в это поле.</p>}
+      {testsNewKey && <p className="text-xs text-zinc-400">Для проверки отправится короткий запрос к модели. PositionAPI может списать токены.</p>}
+      {status && <p className="text-xs text-green-400" role="status">{status}</p>}
+      {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
+      {manualModel && (
+        <>
+          <label htmlFor="position-api-manual-model" className="block text-xs text-zinc-300">Модель для проверки</label>
+          <input
+            id="position-api-manual-model"
+            className={inputClass}
+            value={model}
+            onChange={(event) => setModel(event.target.value)}
+            placeholder="Например, deepseek-v4-pro"
+            spellCheck={false}
+            maxLength={200}
+            disabled={disabled}
+          />
+        </>
+      )}
       {settings && !settings.configured && <p className="text-xs text-amber-300">Сохраните ключ, чтобы подключить PositionAPI к парсингу.</p>}
       {settings?.configured && !settings.model && !settings.error && (
         <p className="text-xs text-amber-300">Ключ подключён. Выберите модель и нажмите «Сохранить модель», чтобы ИИ использовался при парсинге.</p>
       )}
       {settings?.configured && (
         <>
-          <label htmlFor="position-api-model" className="block text-xs text-zinc-300">Модель</label>
-          <select
-            id="position-api-model"
-            className={inputClass}
-            disabled={disabled || !hasModels}
-            value={model}
-            onChange={(event) => setModel(event.target.value)}
-          >
-            <option value="">{hasModels ? 'Выберите модель' : 'Список моделей недоступен'}</option>
-            {settings.model && !settings.models.includes(settings.model) && <option value={settings.model}>{settings.model}</option>}
-            {settings.models.map((id) => <option key={id} value={id}>{id}</option>)}
-          </select>
-          {settings.model && <p className="break-all text-xs text-zinc-300">Сохранённая модель: {settings.model}</p>}
-          <div className="flex flex-wrap gap-2">
+          {!manualModel && (
+            <>
+              <label htmlFor="position-api-model" className="block text-xs text-zinc-300">Модель</label>
+              <select
+                id="position-api-model"
+                className={inputClass}
+                disabled={disabled || !hasModels}
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+              >
+                <option value="">{hasModels ? 'Выберите модель' : 'Список моделей недоступен'}</option>
+                {settings.model && !settings.models.includes(settings.model) && <option value={settings.model}>{settings.model}</option>}
+                {settings.models.map((id) => <option key={id} value={id}>{id}</option>)}
+              </select>
+            </>
+          )}
+          {settings.model && (
+            <div className="space-y-1 text-xs text-zinc-300">
+              <p className="break-all">{providerSaved ? 'Модель для парсинга — ' : 'Сохранённая модель — '}{settings.model}</p>
+              {Number.isFinite(modelTestedAt)
+                ? <p className="text-green-400">Последний успешный тест — {formatVerification.format(modelTestedAt)} МСК</p>
+                : <p className="text-zinc-400">Нажмите «Тест модели», чтобы проверить ответ с сохранённым ключом.</p>}
+            </div>
+          )}
+          {!hasNewKey && Boolean(model) && model !== settings.model && settings.model && (
+            <p className="text-xs text-amber-300">Нажмите «Сохранить модель», чтобы применить выбранную модель.</p>
+          )}
+          {!hasNewKey && <div className="flex flex-wrap gap-2">
             <button
               type="button"
               className={buttonClass}
-              disabled={disabled || hasNewKey || !settings.models.includes(model) || model === settings.model}
+              disabled={disabled || !settings.models.includes(model) || model === settings.model}
               onClick={() => void submit('save-model')}
             >
               {action === 'save-model' ? 'Сохраняем…' : 'Сохранить модель'}
@@ -227,15 +286,12 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
             <button
               type="button"
               className={buttonClass}
-              disabled={disabled || !model || (!hasNewKey && model !== settings.model)}
-              onClick={() => void submit(hasNewKey ? 'connect-with-model' : 'test-model')}
+              disabled={disabled || !model || model !== settings.model}
+              onClick={() => void submit('test-model')}
             >
-              {action === 'test-model' || action === 'connect-with-model'
-                ? 'Ждём ответ…'
-                : hasNewKey ? 'Тест модели и сохранение ключа' : 'Тест модели'}
+              {action === 'test-model' ? 'Ждём ответ…' : 'Тест модели'}
             </button>
-          </div>
-          {hasNewKey && model && <p className="text-xs text-zinc-400">Тест отправит короткий запрос к выбранной модели и может потратить токены.</p>}
+          </div>}
           <div className="space-y-2 rounded-lg border border-zinc-700 px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <span className="font-semibold text-zinc-200">{balance && settings.balanceError ? 'Последний полученный остаток' : 'Остаток токенов'}{hasNewKey ? ' сохранённого ключа' : ''}</span>
@@ -261,9 +317,7 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
         </>
       )}
       {loading && <p className="text-xs text-zinc-300" role="status">Загружаем настройки PositionAPI…</p>}
-      {status && <p className="text-xs text-green-400" role="status">{status}</p>}
       {settings?.error && <p className="text-xs text-zinc-400">{settings.error}</p>}
-      {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
     </section>
   );
 }

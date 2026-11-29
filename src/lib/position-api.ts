@@ -9,6 +9,7 @@ const CONFIG_VERSION = 'v1';
 export interface PositionApiConfig {
   apiKey: string;
   model: string | null;
+  modelTestedAt?: string;
 }
 
 export interface PositionApiBalance {
@@ -68,6 +69,10 @@ export function decryptPositionApiConfig(value: string): PositionApiConfig {
   if (!config || !isPositionApiKey(config.apiKey) || (config.model !== null && !isPositionApiModel(config.model))) {
     throw new Error('Недопустимые настройки PositionAPI');
   }
+  if (config.modelTestedAt !== undefined
+    && (!config.model || typeof config.modelTestedAt !== 'string' || !Number.isFinite(Date.parse(config.modelTestedAt)))) {
+    delete config.modelTestedAt;
+  }
 
   return config;
 }
@@ -103,7 +108,9 @@ async function positionApiRequest(path: '/v1/models' | '/v1/chat/completions' | 
       case 402:
         throw new PositionApiError('Недостаточно средств в PositionAPI.', 402);
       case 403:
-        throw new PositionApiError('У ключа нет доступа. Проверьте ограничения в PositionAPI.', 422);
+        throw new PositionApiError(path === '/v1/chat/completions'
+          ? 'PositionAPI отклонил запрос к модели (HTTP 403). Проверьте доступ к модели и разрешённые IP для ключа.'
+          : 'PositionAPI отказал в доступе (HTTP 403). Проверьте ограничения ключа.', 422);
       case 404:
         throw new PositionApiError('Модель или метод недоступны в PositionAPI.', 422);
       case 429:

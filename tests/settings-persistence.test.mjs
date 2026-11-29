@@ -3,6 +3,42 @@ import test from 'node:test';
 import { loadTs } from './helpers/load-ts.mjs';
 
 const json = (body, init) => Response.json(body, init);
+const { loadAdminSettings } = loadTs('src/lib/load-admin-settings.ts', {});
+
+test('загрузка настроек повторяет прерванный запрос и показывает русскую ошибку, если сбой повторился', async t => {
+  const rows = [{ key: 'maks_parsing_chats', value: '[]' }];
+  let attempts = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    assert.equal(url, '/api/admin/settings?view=base');
+    assert.equal(signal.aborted, false);
+    if (++attempts === 1) throw new DOMException('The user aborted a request.', 'AbortError');
+    return json(rows);
+  });
+  assert.deepEqual(await loadAdminSettings(new AbortController().signal), rows);
+  assert.equal(fetch.mock.callCount(), 2);
+
+  fetch.mock.mockImplementation(async () => { throw new DOMException('The user aborted a request.', 'AbortError'); });
+  await assert.rejects(loadAdminSettings(new AbortController().signal), /Загрузка настроек прервалась/);
+  assert.equal(fetch.mock.callCount(), 4);
+});
+
+test('отмена при уходе со страницы и отказ в авторизации не запускают повтор', async t => {
+  const controller = new AbortController();
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    controller.abort();
+    throw new DOMException('Запрос отменён', 'AbortError');
+  });
+  await assert.rejects(loadAdminSettings(controller.signal), { name: 'AbortError' });
+  assert.equal(fetch.mock.callCount(), 1);
+
+  fetch.mock.mockImplementation(async () => json({}, { status: 401 }));
+  await assert.rejects(loadAdminSettings(new AbortController().signal), /Сессия истекла/);
+  assert.equal(fetch.mock.callCount(), 2);
+
+  fetch.mock.mockImplementation(async () => json({}, { status: 503 }));
+  await assert.rejects(loadAdminSettings(new AbortController().signal, true), /HTTP 503/);
+  assert.equal(fetch.mock.callCount(), 3);
+});
 
 test('сохранённые настройки и чат загружаются из базы после нового запроса', async () => {
   const secrets = loadTs('src/lib/security/secret-mask.ts', {});

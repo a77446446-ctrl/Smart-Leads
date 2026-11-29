@@ -74,6 +74,7 @@ export async function GET(request?: NextRequest) {
         configured: true,
         model: null,
         models: [],
+        keyUnreadable: true,
         error,
       });
     }
@@ -88,6 +89,7 @@ export async function GET(request?: NextRequest) {
       configured: true,
       model: config.model,
       models: catalog.models,
+      ...(config.modelTestedAt ? { modelTestedAt: config.modelTestedAt } : {}),
       ...(catalog.failure ? { error: catalogError(catalog.failure) } : {}),
       ...balance,
     });
@@ -122,13 +124,15 @@ export async function POST(request: NextRequest) {
         const model = body.model;
         if (!isPositionApiModel(model)) return json({ error: 'Выберите модель PositionAPI.' }, 400);
         const [totalTokens, catalog] = await Promise.all([testPositionApiModel(apiKey, model), readCatalog(apiKey)]);
-        if (!(await saveConfig({ apiKey, model }, current))) {
+        const modelTestedAt = new Date().toISOString();
+        if (!(await saveConfig({ apiKey, model, modelTestedAt }, current))) {
           return json({ error: 'Настройки уже изменились. Обновите страницу.' }, 409);
         }
         return json({
           configured: true,
           model,
           models: catalog.models,
+          modelTestedAt,
           ...(catalog.failure ? { error: catalogError(catalog.failure) } : {}),
           totalTokens,
         });
@@ -136,10 +140,9 @@ export async function POST(request: NextRequest) {
 
       const [catalog, balance] = await Promise.all([readCatalog(apiKey), readBalance(apiKey)]);
       if (catalog.failure) {
-        const confirmedBalance = balance.balance
-          ? 'Баланс этого ключа получен. Если модель выбрана, можно проверить ключ запросом к ней. '
-          : '';
-        return json({ error: `${catalogError(catalog.failure)} ${confirmedBalance}Ключ не сохранён.` }, catalog.failure.status);
+        const canTestModel = Boolean(balance.balance);
+        const confirmedBalance = canTestModel ? 'Баланс ключа получен. Укажите модель для проверки ключа. ' : '';
+        return json({ error: `${catalogError(catalog.failure)} ${confirmedBalance}Ключ не сохранён.`, canTestModel }, catalog.failure.status);
       }
 
       let model = null;
@@ -166,7 +169,11 @@ export async function POST(request: NextRequest) {
         return json({ error: 'Сохраните выбранную модель перед проверкой.' }, 409);
       }
       const totalTokens = await testPositionApiModel(config.apiKey, config.model);
-      return json({ success: true, totalTokens });
+      const modelTestedAt = new Date().toISOString();
+      if (!(await saveConfig({ ...config, modelTestedAt }, current))) {
+        return json({ error: 'Настройки уже изменились. Обновите страницу.' }, 409);
+      }
+      return json({ success: true, totalTokens, modelTestedAt });
     }
 
     if (!isPositionApiModel(body.model)) return json({ error: 'Выберите модель PositionAPI.' }, 400);
@@ -175,10 +182,13 @@ export async function POST(request: NextRequest) {
       return json({ error: 'Выбранная модель недоступна для этого ключа.' }, 422);
     }
 
-    if (!(await saveConfig({ ...config, model: body.model }, current))) {
+    if (config.model === body.model) {
+      return json({ configured: true, model: body.model, models, modelTestedAt: config.modelTestedAt ?? null });
+    }
+    if (!(await saveConfig({ apiKey: config.apiKey, model: body.model }, current))) {
       return json({ error: 'Настройки уже изменились. Обновите страницу.' }, 409);
     }
-    return json({ configured: true, model: body.model, models });
+    return json({ configured: true, model: body.model, models, modelTestedAt: null });
   } catch (error) {
     if (error instanceof PositionApiError) return json({ error: error.message }, error.status);
     return json({ error: 'Не удалось обновить настройки PositionAPI.' }, 500);

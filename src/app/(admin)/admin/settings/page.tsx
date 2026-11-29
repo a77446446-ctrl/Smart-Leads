@@ -2,6 +2,7 @@
 
 import { hasTargetedChats } from '@/lib/lead-filter-mode';
 import { saveAdminSettings } from '@/lib/save-admin-settings';
+import { loadAdminSettings } from '@/lib/load-admin-settings';
 import { readSavedParserChats } from '@/lib/parser-settings-view';
 
 import React, { useState, useEffect, useRef } from 'react';
@@ -182,7 +183,7 @@ export default function SettingsPage() {
   const [canBypass, setCanBypass] = useState(false);
   const [proxyLoaded, setProxyLoaded] = useState(false);
   const lastSyncLogsRef = useRef<string | null>(null);
-  const settingsRequestRef = useRef(false);
+  const settingsRequestRef = useRef<AbortController | null>(null);
   const sessionsRequestRef = useRef(false);
   const settingsLoadedRef = useRef(false);
   const [savedProxyIdentity, setSavedProxyIdentity] = useState('');
@@ -258,7 +259,11 @@ export default function SettingsPage() {
       fetchSessions(true);
     }, 30000);
     
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      settingsRequestRef.current?.abort();
+      settingsRequestRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
@@ -290,14 +295,12 @@ export default function SettingsPage() {
 
   const fetchSettings = async (silent = false) => {
     if (settingsRequestRef.current) return;
-    settingsRequestRef.current = true;
+    const controller = new AbortController();
+    settingsRequestRef.current = controller;
     if (!silent) setLoading(true);
     try {
-      const url = silent ? '/api/admin/settings?runtime=true' : '/api/admin/settings?view=base';
-      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(silent ? 12_000 : 25_000) });
-      if (!res.ok) throw new Error(res.status === 401 ? 'Сессия истекла. Войдите повторно.' : res.status === 403 ? 'Нет доступа к настройкам администратора.' : `Не удалось прочитать настройки: сервер вернул ${res.status}. Повторите загрузку.`);
-      const data: Setting[] = await res.json();
-      if (!Array.isArray(data)) throw new Error('Сервер не вернул настройки');
+      const data = await loadAdminSettings(controller.signal, silent);
+      if (controller.signal.aborted) return;
       const settingsMap: Record<string, string> = {};
       data.forEach(s => settingsMap[s.key] = s.value);
       const lastRun = Number(settingsMap['maks_parser_last_run']);
@@ -397,18 +400,19 @@ export default function SettingsPage() {
       setSettingsLoaded(true);
       setLoadError('');
     } catch (error) {
+      if (controller.signal.aborted) return;
       console.error('[НАСТРОЙКИ] Ошибка загрузки:', error);
       if (!silent) {
         settingsLoadedRef.current = false;
         setSettingsLoaded(false);
-        setLoadError(error instanceof Error && error.name === 'TimeoutError'
-          ? 'Сервер не ответил за 25 секунд. Повторите загрузку настроек.'
-          : error instanceof Error ? error.message : 'Не удалось загрузить настройки. Повторите загрузку.');
+        setLoadError(error instanceof Error ? error.message : 'Не удалось загрузить настройки. Повторите загрузку.');
       }
     }
     finally {
-      settingsRequestRef.current = false;
-      if (!silent) setLoading(false);
+      if (settingsRequestRef.current === controller) {
+        settingsRequestRef.current = null;
+        if (!silent) setLoading(false);
+      }
     }
   };
 
@@ -1181,7 +1185,9 @@ export default function SettingsPage() {
                 )}
             </div>
             
-            {aiEnabled && aiProvider === 'position-api' && <PositionApiSettings parserRunning={parserRunning} lastParserRun={lastParserRun} />}
+            {aiEnabled && aiProvider === 'position-api' && (
+              <PositionApiSettings parserRunning={parserRunning} lastParserRun={lastParserRun} providerSaved={!aiSelectionDirty} />
+            )}
 
             <div className="pt-4 border-t border-zinc-700">
               <div className="flex items-center justify-between mb-3">
