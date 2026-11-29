@@ -16,23 +16,29 @@ test('администратор подключает PositionAPI, сохран�
   const secrets = loadTs('src/lib/security/secret-mask.ts', {});
   const settings = new Map();
   const apiKey = 'sk-test-position-api';
+  const newKey = 'sk-test-position-api-replacement';
   const model = 'deepseek-v4-pro';
   const balance = { quota: 100_000_000, used: 29_484_884, remaining: 70_515_116 };
   let balanceResponse = { tokens: balance, loyalty: { affCode: 'private' } };
   let testRequests = 0;
   let catalogRequests = 0;
+  let catalogStatus = 200;
+  let modelStatus = 200;
+  let testedKey = null;
+  let updateInParallel = null;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(options.redirect, 'error');
     if (url === 'https://positionapi.top/api/check') {
       assert.equal(options.method, 'POST');
       assert.equal(options.headers.Authorization, undefined);
-      assert.deepEqual(JSON.parse(options.body), { key: apiKey });
+      assert.ok([apiKey, newKey].includes(JSON.parse(options.body).key));
       return Response.json(balanceResponse);
     }
-    assert.equal(options.headers.Authorization, `Bearer ${apiKey}`);
+    assert.ok([`Bearer ${apiKey}`, `Bearer ${newKey}`].includes(options.headers.Authorization));
     if (url === 'https://positionapi.top/v1/models') {
       catalogRequests += 1;
       assert.equal(options.method, 'GET');
+      if (catalogStatus !== 200) return Response.json({ error: options.headers.Authorization }, { status: catalogStatus });
       return Response.json({ data: [{ id: model }, { id: model }, { id: 'недопустимое имя' }] });
     }
     assert.equal(url, 'https://positionapi.top/v1/chat/completions');
@@ -40,12 +46,20 @@ test('администратор подключает PositionAPI, сохран�
     assert.equal(request.model, model);
     assert.deepEqual(request.thinking, { type: 'disabled' });
     testRequests += 1;
+    testedKey = options.headers.Authorization;
+    if (updateInParallel) settings.set(secrets.POSITION_API_SETTING_KEY, { value: updateInParallel });
+    if (modelStatus !== 200) return Response.json({ error: testedKey }, { status: modelStatus });
     return Response.json({ choices: [{ message: { content: 'OK' } }], usage: { total_tokens: 23 } });
   });
 
   const prisma = { setting: {
     findUnique: async ({ where }) => settings.get(where.key),
-    upsert: async ({ where, create, update }) => settings.set(where.key, settings.has(where.key) ? update : create),
+    createMany: async ({ data, skipDuplicates }) => {
+      assert.equal(skipDuplicates, true);
+      if (settings.has(data.key)) return { count: 0 };
+      settings.set(data.key, data);
+      return { count: 1 };
+    },
     updateMany: async ({ where, data }) => {
       if (settings.get(where.key)?.value !== where.value) return { count: 0 };
       settings.set(where.key, data);
@@ -102,6 +116,44 @@ test('администратор подключает PositionAPI, сохран�
   balanceResponse = { tokens: { ...balance, remaining: -1 } };
   assert.deepEqual(await (await route.GET()).json(), {
     configured: true, model, models: [model], balance: null,
-    balanceError: 'Не удалось получить остаток токенов. Попробуйте обновить.',
+    balanceError: 'Не удалось получить остаток токенов. PositionAPI вернул некорректный остаток токенов.',
   });
+
+  balanceResponse = { tokens: balance };
+  const normalReplacement = await post({ action: 'connect', apiKey: newKey });
+  assert.deepEqual(await normalReplacement.json(), { configured: true, model, models: [model], balance });
+  assert.deepEqual(provider.decryptPositionApiConfig(settings.get(secrets.POSITION_API_SETTING_KEY).value), { apiKey: newKey, model });
+
+  catalogStatus = 503;
+  const failedConnection = await post({ action: 'connect', apiKey });
+  assert.equal(failedConnection.status, 502);
+  const { error } = await failedConnection.json();
+  assert.match(error, /список моделей.*HTTP 503.*Баланс этого ключа получен/);
+  assert.equal(error.includes(apiKey), false);
+  assert.equal(testRequests, 1);
+  assert.deepEqual(provider.decryptPositionApiConfig(settings.get(secrets.POSITION_API_SETTING_KEY).value), { apiKey: newKey, model });
+
+  assert.equal((await post({ action: 'connect-with-model', apiKey, model }, 'https://other.example')).status, 403);
+  assert.equal((await post({ action: 'connect-with-model', apiKey, model: 'неверная модель' })).status, 400);
+  modelStatus = 401;
+  const rejectedModelTest = await post({ action: 'connect-with-model', apiKey, model });
+  assert.equal(rejectedModelTest.status, 422);
+  assert.equal((await rejectedModelTest.json()).error.includes(apiKey), false);
+  assert.deepEqual(provider.decryptPositionApiConfig(settings.get(secrets.POSITION_API_SETTING_KEY).value), { apiKey: newKey, model });
+
+  modelStatus = 200;
+  updateInParallel = provider.encryptPositionApiConfig({ apiKey: newKey, model });
+  assert.equal((await post({ action: 'connect-with-model', apiKey, model })).status, 409);
+  assert.equal(settings.get(secrets.POSITION_API_SETTING_KEY).value, updateInParallel);
+  updateInParallel = null;
+
+  const modelConnection = await post({ action: 'connect-with-model', apiKey, model });
+  assert.equal(modelConnection.status, 200);
+  assert.deepEqual(await modelConnection.json(), {
+    configured: true, model, models: [], totalTokens: 23,
+    error: 'Не удалось загрузить список моделей. PositionAPI вернул ошибку HTTP 503.',
+  });
+  assert.equal(testedKey, `Bearer ${apiKey}`);
+  assert.deepEqual(provider.decryptPositionApiConfig(settings.get(secrets.POSITION_API_SETTING_KEY).value), { apiKey, model });
+  assert.deepEqual(await (await route.GET(balanceRequest)).json(), { balance });
 });

@@ -111,7 +111,7 @@ async function positionApiRequest(path: '/v1/models' | '/v1/chat/completions' | 
       case 504:
         throw new PositionApiError('Канал модели PositionAPI не успел ответить. Повторите проверку чуть позже.', 504);
       default:
-        throw new PositionApiError('PositionAPI не смог выполнить запрос.', 502);
+        throw new PositionApiError(`PositionAPI вернул ошибку HTTP ${response.status}.`, 502);
     }
   }
 

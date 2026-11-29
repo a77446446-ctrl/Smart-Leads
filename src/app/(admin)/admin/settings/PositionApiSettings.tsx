@@ -16,8 +16,13 @@ interface SettingsResponse {
   balanceError?: string;
 }
 
-type Action = 'connect' | 'save-model' | 'test-model' | 'refresh-balance';
+type Action = 'connect' | 'connect-with-model' | 'save-model' | 'test-model' | 'refresh-balance';
+type BalanceResponse = Pick<SettingsResponse, 'balance' | 'balanceError'>;
 const formatTokens = new Intl.NumberFormat('ru-RU');
+
+function mergeBalance(current: SettingsResponse | null, { balance, balanceError }: BalanceResponse) {
+  return current ? { ...current, balance: balanceError ? current.balance : balance, balanceError } : current;
+}
 
 async function readResponse<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => null);
@@ -38,6 +43,7 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
   const balanceRefreshPending = useRef(false);
   const observedParserRun = useRef(lastParserRun);
   const configured = settings?.configured;
+  const hasNewKey = Boolean(apiKey.trim());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,7 +52,6 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
       .then((data) => {
         setSettings(data);
         setModel(data.model ?? '');
-        setError(data.error ?? '');
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) {
@@ -73,14 +78,14 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
     fetch(`${endpoint}?balance=1`, {
       cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
     })
-      .then(readResponse<Pick<SettingsResponse, 'balance' | 'balanceError'>>)
-      .then(({ balance, balanceError }) => {
+      .then(readResponse<BalanceResponse>)
+      .then((data) => {
         if (controller.signal.aborted) return;
-        setSettings(current => current ? { ...current, balance, balanceError } : current);
+        setSettings(current => mergeBalance(current, data));
       })
       .catch(() => {
         if (controller.signal.aborted) return;
-        setSettings(current => current ? { ...current, balanceError: 'Не удалось обновить остаток после прохода.' } : current);
+        setSettings(current => mergeBalance(current, { balanceError: 'Не удалось обновить остаток после прохода.' }));
       })
       .finally(() => {
         if (!controller.signal.aborted) balanceRefreshPending.current = false;
@@ -95,15 +100,15 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
     setStatus('');
 
     try {
+      const testsModel = nextAction === 'test-model' || nextAction === 'connect-with-model';
+      const replacesKey = nextAction === 'connect' || nextAction === 'connect-with-model';
       const response = nextAction === 'refresh-balance'
-        ? await fetch(endpoint, { cache: 'no-store', signal: AbortSignal.timeout(15_000) })
+        ? await fetch(`${endpoint}?balance=1`, { cache: 'no-store', signal: AbortSignal.timeout(15_000) })
         : await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            signal: AbortSignal.timeout(nextAction === 'test-model' ? 90_000 : 15_000),
-            body: JSON.stringify(nextAction === 'connect'
-              ? { action: nextAction, apiKey }
-              : { action: nextAction, model }),
+            signal: AbortSignal.timeout(testsModel ? 90_000 : 15_000),
+            body: JSON.stringify({ action: nextAction, model, ...(replacesKey ? { apiKey } : {}) }),
           });
 
       if (nextAction === 'test-model') {
@@ -115,19 +120,27 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
         return;
       }
 
-      const data = await readResponse<SettingsResponse>(response);
-      setSettings(current => nextAction === 'save-model' ? { ...current, ...data } : data);
       if (nextAction === 'refresh-balance') {
-        setModel(current => data.models.includes(current) ? current : data.model ?? '');
-        setError(data.error ?? '');
+        const data = await readResponse<BalanceResponse>(response);
+        setSettings(current => mergeBalance(current, data));
         return;
       }
+
+      const data = await readResponse<SettingsResponse & { totalTokens?: number | null }>(response);
+      setSettings(current => nextAction === 'save-model' ? { ...current, error: undefined, ...data } : data);
       setModel(data.model ?? '');
-      if (nextAction === 'connect') {
+      if (replacesKey) {
         setApiKey('');
-        setStatus(data.models.length
-          ? 'Ключ проверен и сохранён.'
-          : 'Ключ сохранён. PositionAPI пока не предоставил доступных моделей.');
+        if (nextAction === 'connect-with-model') {
+          balanceRefreshPending.current = true;
+          setStatus(typeof data.totalTokens === 'number'
+            ? `Модель ответила, новый ключ сохранён. Токенов в отчёте модели — ${formatTokens.format(data.totalTokens)}.`
+            : 'Модель ответила, новый ключ сохранён.');
+        } else {
+          setStatus(data.models.length
+            ? 'Ключ проверен и сохранён.'
+            : 'Ключ сохранён. PositionAPI пока не предоставил доступных моделей.');
+        }
       } else {
         setStatus('Модель сохранена.');
       }
@@ -149,8 +162,8 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
           PositionAPI
         </h2>
         {settings?.configured && (
-          <span className={settings.error ? 'text-xs text-zinc-400' : 'text-xs text-green-400'}>
-            {settings.error ? 'Ключ сохранён' : 'Ключ проверен'}
+          <span className={settings.error || hasNewKey ? 'text-xs text-zinc-400' : 'text-xs text-green-400'}>
+            {hasNewKey ? 'Новый ключ ещё не сохранён' : settings.error ? 'Ключ сохранён' : 'Ключ проверен'}
           </span>
         )}
       </div>
@@ -162,7 +175,11 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
           type="password"
           className={inputClass}
           value={apiKey}
-          onChange={(event) => setApiKey(event.target.value)}
+          onChange={(event) => {
+            setApiKey(event.target.value);
+            setError('');
+            setStatus('');
+          }}
           autoComplete="new-password"
           spellCheck={false}
           maxLength={512}
@@ -172,7 +189,7 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
         <button
           type="button"
           className={buttonClass}
-          disabled={disabled || !apiKey.trim()}
+          disabled={disabled || !hasNewKey}
           onClick={() => void submit('connect')}
         >
           {action === 'connect' ? 'Проверяем…' : 'Проверить и сохранить'}
@@ -198,7 +215,7 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
             <button
               type="button"
               className={buttonClass}
-              disabled={disabled || !settings.models.includes(model) || model === settings.model}
+              disabled={disabled || hasNewKey || !settings.models.includes(model) || model === settings.model}
               onClick={() => void submit('save-model')}
             >
               {action === 'save-model' ? 'Сохраняем…' : 'Сохранить модель'}
@@ -206,15 +223,18 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
             <button
               type="button"
               className={buttonClass}
-              disabled={disabled || !model || model !== settings.model}
-              onClick={() => void submit('test-model')}
+              disabled={disabled || !model || (!hasNewKey && model !== settings.model)}
+              onClick={() => void submit(hasNewKey ? 'connect-with-model' : 'test-model')}
             >
-              {action === 'test-model' ? 'Ждём ответ…' : 'Тест модели'}
+              {action === 'test-model' || action === 'connect-with-model'
+                ? 'Ждём ответ…'
+                : hasNewKey ? 'Тест модели и сохранение ключа' : 'Тест модели'}
             </button>
           </div>
+          {hasNewKey && model && <p className="text-xs text-zinc-400">Тест отправит короткий запрос к выбранной модели и может потратить токены.</p>}
           <div className="space-y-2 rounded-lg border border-zinc-700 px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <span className="font-semibold text-zinc-200">Остаток токенов</span>
+              <span className="font-semibold text-zinc-200">{balance && settings.balanceError ? 'Последний полученный остаток' : 'Остаток токенов'}{hasNewKey ? ' сохранённого ключа' : ''}</span>
               <button type="button" className="text-accent underline disabled:opacity-50" disabled={disabled} onClick={() => void submit('refresh-balance')}>
                 {action === 'refresh-balance' ? 'Обновляем…' : 'Обновить'}
               </button>
@@ -238,6 +258,7 @@ export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRu
       )}
       {loading && <p className="text-xs text-zinc-300" role="status">Загружаем настройки PositionAPI…</p>}
       {status && <p className="text-xs text-green-400" role="status">{status}</p>}
+      {settings?.error && <p className="text-xs text-zinc-400">{settings.error}</p>}
       {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
     </section>
   );
