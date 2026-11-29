@@ -14,17 +14,27 @@ test('администратор подключает PositionAPI, сохран�
   const secrets = loadTs('src/lib/security/secret-mask.ts', {});
   const settings = new Map();
   const apiKey = 'sk-test-position-api';
-  const model = 'deepseek/deepseek-chat';
+  const model = 'deepseek-v4-pro';
+  const balance = { quota: 100_000_000, used: 29_484_884, remaining: 70_515_116 };
+  let balanceResponse = { tokens: balance, loyalty: { affCode: 'private' } };
   let testRequests = 0;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(options.headers.Authorization, `Bearer ${apiKey}`);
     assert.equal(options.redirect, 'error');
+    if (url === 'https://positionapi.top/api/check') {
+      assert.equal(options.method, 'POST');
+      assert.equal(options.headers.Authorization, undefined);
+      assert.deepEqual(JSON.parse(options.body), { key: apiKey });
+      return Response.json(balanceResponse);
+    }
+    assert.equal(options.headers.Authorization, `Bearer ${apiKey}`);
     if (url === 'https://positionapi.top/v1/models') {
       assert.equal(options.method, 'GET');
       return Response.json({ data: [{ id: model }, { id: model }, { id: 'недопустимое имя' }] });
     }
     assert.equal(url, 'https://positionapi.top/v1/chat/completions');
-    assert.equal(JSON.parse(options.body).model, model);
+    const request = JSON.parse(options.body);
+    assert.equal(request.model, model);
+    assert.deepEqual(request.thinking, { type: 'disabled' });
     testRequests += 1;
     return Response.json({ choices: [{ message: { content: 'OK' } }] });
   });
@@ -64,7 +74,7 @@ test('администратор подключает PositionAPI, сохран�
 
   const connection = await post({ action: 'connect', apiKey });
   assert.equal(connection.status, 200);
-  assert.deepEqual(await connection.json(), { configured: true, model: null, models: [model] });
+  assert.deepEqual(await connection.json(), { configured: true, model: null, models: [model], balance });
   assert.equal((await post({ action: 'test-model', model })).status, 409);
   assert.equal((await post({ action: 'save-model', model: 'несуществующая' })).status, 400);
   assert.equal((await post({ action: 'save-model', model: 'different-model' })).status, 422);
@@ -75,7 +85,15 @@ test('администратор подключает PositionAPI, сохран�
   assert.deepEqual(provider.decryptPositionApiConfig(stored), { apiKey, model });
   const config = await route.GET();
   assert.equal(config.headers.get('Cache-Control'), 'no-store');
-  assert.deepEqual(await config.json(), { configured: true, model, models: [model] });
+  assert.deepEqual(await config.json(), { configured: true, model, models: [model], balance });
   assert.deepEqual(await (await post({ action: 'test-model', model })).json(), { success: true });
   assert.equal(testRequests, 1);
+
+  balanceResponse = { tokens: null };
+  assert.deepEqual(await (await route.GET()).json(), { configured: true, model, models: [model], balance: null });
+  balanceResponse = { tokens: { ...balance, remaining: -1 } };
+  assert.deepEqual(await (await route.GET()).json(), {
+    configured: true, model, models: [model], balance: null,
+    balanceError: 'Не удалось получить остаток токенов. Попробуйте обновить.',
+  });
 });

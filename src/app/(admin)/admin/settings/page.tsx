@@ -103,14 +103,15 @@ export default function SettingsPage() {
     setMounted(true);
   }, []);
 
-  const [syncing, setSyncing] = useState(false);
+  const [parserRunning, setParserRunning] = useState(false);
+  const [startingParser, setStartingParser] = useState(false);
+  const syncing = parserRunning || startingParser;
   const [autoParseEnabled, setAutoParseEnabled] = useState(false);
   const [parseInterval, setParseInterval] = useState<number>(300);
   const [parseTimeStart, setParseTimeStart] = useState<string>('08:00');
   const [parseTimeEnd, setParseTimeEnd] = useState<string>('23:00');
   const [parseTimeEnabled, setParseTimeEnabled] = useState<boolean>(true);
   const [leadRetentionDays, setLeadRetentionDays] = useState<number>(7);
-  const [currentParsingChat, setCurrentParsingChat] = useState<string | null>(null);
   const [nextRunSeconds, setNextRunSeconds] = useState<number | null>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [newChat, setNewChat] = useState('');
@@ -248,12 +249,24 @@ export default function SettingsPage() {
     // Фоновый опрос не должен накапливать запросы при занятом сервере.
     const interval = setInterval(() => {
       if (document.hidden) return;
-      fetchSettings(settingsLoadedRef.current);
+      if (!settingsLoadedRef.current) fetchSettings();
       fetchSessions(true);
     }, 30000);
     
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    const refresh = () => { if (!document.hidden) void fetchSettings(true); };
+    refresh();
+    const interval = setInterval(refresh, 5000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [settingsLoaded]);
 
   const fetchSettings = async (silent = false) => {
     if (settingsRequestRef.current) return;
@@ -269,6 +282,7 @@ export default function SettingsPage() {
       
       // Фоновое обновление меняет только статистику, сохраняя редактируемые настройки.
       if (silent) {
+          setParserRunning(settingsMap['syncing'] === 'true');
           setParsingChats(prev => {
               try {
                   const dbChats = JSON.parse(settingsMap['maks_parsing_chats'] || '[]');
@@ -638,41 +652,20 @@ export default function SettingsPage() {
   };
 
   const handleSync = async () => {
-    setSyncing(true);
-    setCurrentParsingChat('*');
-    addLog('Запуск парсинга...', 'info');
+    if (syncing) return;
+    setStartingParser(true);
     try {
-      const res = await fetch('/api/admin/parser/sync', { method: 'POST' });
-      if (!res.ok) {
-        addLog(`Ошибка сервера: ${res.status} ${res.statusText}`, 'error');
-        setSyncing(false);
-        setCurrentParsingChat(null);
-        return;
-      }
-      const data = await res.json();
-      
-      if (!data.skipped) {
-        const newLogs = readParserLogs(data.logs);
-        setLogs(prev => {
-          return [...newLogs, ...prev].slice(0, 50);
-        });
-      }
-
-      if (data.success) {
-        if (data.skipped) {
-           addLog(data.message || data.logs?.[0] || 'Парсер уже выполняется в фоновом режиме', 'info');
-        } else {
-           setTimeout(() => addLog(`Готово. Лидов: ${data.leadsCount}`, 'success'), 100);
-        }
-      } else {
-        setTimeout(() => addLog(`Ошибка: ${data.message || 'Сбой парсинга'}`, 'error'), 100);
-      }
-    } catch (error) { 
-      addLog(`Ошибка парсинга: ${error instanceof Error ? error.message : String(error)}`, 'error'); 
-    }
-    finally { 
-      setSyncing(false);
-      setCurrentParsingChat(null);
+      const res = await fetch('/api/admin/parser/sync', { method: 'POST', signal: AbortSignal.timeout(10_000) });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.running !== true) throw new Error(data?.message || `Сервер вернул ${res.status}`);
+      setParserRunning(true);
+      addLog(data.alreadyRunning ? 'Парсер уже выполняется' : 'Парсинг запущен. Ход работы появится в журнале.', 'info');
+    } catch (error) {
+      const message = error instanceof Error && error.name !== 'TimeoutError' ? error.message : 'Сервер не подтвердил запуск. Проверьте статус в журнале.';
+      addLog(message, 'error');
+    } finally {
+      setStartingParser(false);
+      void fetchSettings(true);
     }
   };
 
@@ -1384,9 +1377,8 @@ export default function SettingsPage() {
                       <div className="relative shrink-0">
                         <div className={cn(
                           "w-1.5 h-1.5 rounded-full border border-zinc-700",
-                          currentParsingChat === chat.url ? "bg-amber-500" : sessions.length > 0 ? "bg-green-500" : "bg-gray-400"
+                          sessions.length > 0 ? "bg-green-500" : "bg-gray-400"
                         )} />
-                        {currentParsingChat === chat.url && <div className="absolute inset-0 w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping border border-zinc-700" />}
                       </div>
                       <span className={cn(
                         "min-w-0 flex-1 truncate text-[10px] font-bold uppercase tracking-tight text-white transition-colors hover:text-accent"
@@ -1450,7 +1442,7 @@ export default function SettingsPage() {
               >
                 <div className="flex items-center justify-center gap-3 w-full">
                   {syncing ? <Loader2 className="animate-spin" size={14} /> : <RefreshCw size={14} />}
-                  <span className="leading-none text-xs sm:text-sm font-bold uppercase">ЗАПУСТИТЬ ПАРСИНГ</span>
+                  <span className="leading-none text-xs sm:text-sm font-bold uppercase">{syncing ? 'ПАРСИНГ В ФОНЕ' : 'ЗАПУСТИТЬ ПАРСИНГ'}</span>
                 </div>
               </button>
             )}

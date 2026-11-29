@@ -4,6 +4,7 @@ import { readBoundedJson } from '@/lib/bounded-json';
 import {
   decryptPositionApiConfig,
   encryptPositionApiConfig,
+  getPositionApiBalance,
   getPositionApiModels,
   isPositionApiKey,
   isPositionApiModel,
@@ -19,6 +20,15 @@ const setting = { key: POSITION_API_SETTING_KEY };
 
 function json(data: object, status = 200) {
   return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+async function readBalance(apiKey: string) {
+  try {
+    return { balance: await getPositionApiBalance(apiKey) };
+  } catch (error) {
+    if (!(error instanceof PositionApiError)) throw error;
+    return { balance: null, balanceError: 'Не удалось получить остаток токенов. Попробуйте обновить.' };
+  }
 }
 
 export async function GET() {
@@ -41,13 +51,14 @@ export async function GET() {
       });
     }
 
-    try {
-      const models = await getPositionApiModels(config.apiKey);
-      return json({ configured: true, model: config.model, models });
-    } catch (error) {
-      if (!(error instanceof PositionApiError)) throw error;
-      return json({ configured: true, model: config.model, models: [], error: error.message });
-    }
+    const [catalog, balance] = await Promise.all([
+      getPositionApiModels(config.apiKey).then(models => ({ models })).catch((error: unknown) => {
+        if (!(error instanceof PositionApiError)) throw error;
+        return { models: [], error: error.message };
+      }),
+      readBalance(config.apiKey),
+    ]);
+    return json({ configured: true, model: config.model, ...catalog, ...balance });
   } catch {
     return json({ error: 'Не удалось загрузить настройки PositionAPI.' }, 500);
   }
@@ -74,10 +85,10 @@ export async function POST(request: NextRequest) {
       const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : null;
       if (!isPositionApiKey(apiKey)) return json({ error: 'Введите API-ключ PositionAPI.' }, 400);
 
-      const models = await getPositionApiModels(apiKey);
+      const [models, balance] = await Promise.all([getPositionApiModels(apiKey), readBalance(apiKey)]);
       const value = encryptPositionApiConfig({ apiKey, model: null });
       await prisma.setting.upsert({ where: setting, update: { value }, create: { ...setting, value } });
-      return json({ configured: true, model: null, models });
+      return json({ configured: true, model: null, models, ...balance });
     }
 
     const current = await prisma.setting.findUnique({ where: setting, select: { value: true } });

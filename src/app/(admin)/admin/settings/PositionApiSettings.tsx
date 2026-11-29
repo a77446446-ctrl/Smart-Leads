@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import type { PositionApiBalance } from '@/lib/position-api';
 
 const endpoint = '/api/admin/settings/position-api';
 const inputClass = 'min-w-0 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder:text-zinc-500';
@@ -11,9 +12,12 @@ interface SettingsResponse {
   model: string | null;
   models: string[];
   error?: string;
+  balance?: PositionApiBalance | null;
+  balanceError?: string;
 }
 
-type Action = 'connect' | 'save-model' | 'test-model';
+type Action = 'connect' | 'save-model' | 'test-model' | 'refresh-balance';
+const formatTokens = new Intl.NumberFormat('ru-RU');
 
 async function readResponse<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => null);
@@ -38,7 +42,7 @@ export function PositionApiSettings() {
       .then(readResponse<SettingsResponse>)
       .then((data) => {
         setSettings(data);
-        setModel(data.models.includes(data.model ?? '') ? data.model ?? '' : '');
+        setModel(data.model ?? '');
         setError(data.error ?? '');
       })
       .catch((failure: unknown) => {
@@ -59,13 +63,16 @@ export function PositionApiSettings() {
     setStatus('');
 
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(nextAction === 'connect'
-          ? { action: nextAction, apiKey }
-          : { action: nextAction, model }),
-      });
+      const response = nextAction === 'refresh-balance'
+        ? await fetch(endpoint, { cache: 'no-store', signal: AbortSignal.timeout(15_000) })
+        : await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(nextAction === 'test-model' ? 90_000 : 15_000),
+            body: JSON.stringify(nextAction === 'connect'
+              ? { action: nextAction, apiKey }
+              : { action: nextAction, model }),
+          });
 
       if (nextAction === 'test-model') {
         await readResponse<{ success: true }>(response);
@@ -74,7 +81,12 @@ export function PositionApiSettings() {
       }
 
       const data = await readResponse<SettingsResponse>(response);
-      setSettings(data);
+      setSettings(current => nextAction === 'save-model' ? { ...current, ...data } : data);
+      if (nextAction === 'refresh-balance') {
+        setModel(current => data.models.includes(current) ? current : data.model ?? '');
+        setError(data.error ?? '');
+        return;
+      }
       setModel(data.model ?? '');
       if (nextAction === 'connect') {
         setApiKey('');
@@ -93,6 +105,7 @@ export function PositionApiSettings() {
 
   const disabled = loading || action !== null;
   const hasModels = Boolean(settings?.models.length);
+  const balance = settings?.balance;
 
   return (
     <section className="space-y-3 border-t border-zinc-700 pt-4" aria-labelledby="position-api-title">
@@ -100,7 +113,11 @@ export function PositionApiSettings() {
         <h2 id="position-api-title" className="text-[10px] font-bold uppercase tracking-widest text-white">
           PositionAPI
         </h2>
-        {settings?.configured && <span className="text-xs text-zinc-400">Ключ сохранён</span>}
+        {settings?.configured && (
+          <span className={settings.error ? 'text-xs text-zinc-400' : 'text-xs text-green-400'}>
+            {settings.error ? 'Ключ сохранён' : 'Ключ проверен'}
+          </span>
+        )}
       </div>
 
       <label htmlFor="position-api-key" className="block text-xs text-zinc-300">API-ключ PositionAPI</label>
@@ -138,6 +155,7 @@ export function PositionApiSettings() {
             onChange={(event) => setModel(event.target.value)}
           >
             <option value="">{hasModels ? 'Выберите модель' : 'Список моделей недоступен'}</option>
+            {settings.model && !settings.models.includes(settings.model) && <option value={settings.model}>{settings.model}</option>}
             {settings.models.map((id) => <option key={id} value={id}>{id}</option>)}
           </select>
           {settings.model && <p className="break-all text-xs text-zinc-300">Сохранённая модель: {settings.model}</p>}
@@ -145,7 +163,7 @@ export function PositionApiSettings() {
             <button
               type="button"
               className={buttonClass}
-              disabled={disabled || !model || model === settings.model}
+              disabled={disabled || !settings.models.includes(model) || model === settings.model}
               onClick={() => void submit('save-model')}
             >
               {action === 'save-model' ? 'Сохраняем…' : 'Сохранить модель'}
@@ -159,9 +177,27 @@ export function PositionApiSettings() {
               {action === 'test-model' ? 'Ждём ответ…' : 'Тест модели'}
             </button>
           </div>
-          <p className="text-xs text-zinc-300">
-            Остаток токенов: <a className="text-accent underline" href="https://positionapi.top/check" target="_blank" rel="noreferrer">проверить на PositionAPI</a>
-          </p>
+          <div className="space-y-2 rounded-lg border border-zinc-700 px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <span className="font-semibold text-zinc-200">Остаток токенов</span>
+              <button type="button" className="text-accent underline disabled:opacity-50" disabled={disabled} onClick={() => void submit('refresh-balance')}>
+                {action === 'refresh-balance' ? 'Обновляем…' : 'Обновить'}
+              </button>
+            </div>
+            {balance && (
+              <>
+                <p className="font-semibold tabular-nums text-white">{formatTokens.format(balance.remaining)} из {formatTokens.format(balance.quota)}</p>
+                {balance.quota > 0 && (
+                  <div role="progressbar" aria-label="Остаток токенов PositionAPI" aria-valuenow={Math.min(balance.remaining, balance.quota)} aria-valuemax={balance.quota} className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                    <div className="h-full rounded-full bg-accent" style={{ width: `${Math.min(100, balance.remaining / balance.quota * 100)}%` }} />
+                  </div>
+                )}
+                <p className="tabular-nums text-zinc-400">Потрачено {formatTokens.format(balance.used)}</p>
+              </>
+            )}
+            {!balance && <p className="text-zinc-400">{settings.balanceError || 'Для этого ключа нет данных о пакете токенов.'}</p>}
+            <a className="text-accent underline" href="https://positionapi.top/check" target="_blank" rel="noreferrer">Проверить на PositionAPI</a>
+          </div>
         </>
       )}
       {loading && <p className="text-xs text-zinc-300" role="status">Загружаем настройки PositionAPI…</p>}

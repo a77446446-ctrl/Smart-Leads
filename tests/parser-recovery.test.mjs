@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
+import { loadTs } from './helpers/load-ts.mjs';
 
 const read = file => readFile(new URL('../' + file, import.meta.url), 'utf8');
 const compile = source => ts.transpileModule(source, { compilerOptions: {
@@ -168,4 +169,40 @@ test('автопарсинг повторяет проход после пяти
   assert.equal((await context.POST(request)).success, true);
   assert.equal(runs, 2);
   assert.equal(settings.get('syncing'), 'false');
+});
+
+test('ручной запуск подтверждается до начала обхода и повторный запрос использует занятый проход', async () => {
+  let work;
+  let starts = 0;
+  let reserved = false;
+  let savedStart = false;
+  const route = loadTs('src/app/api/admin/parser/sync/route.ts', {
+    'next/server': { NextResponse: { json: Response.json }, after: callback => { work = callback; } },
+    '@/lib/auth/admin-guard': { adminGuard: async () => null },
+    '@/lib/parser-lease': {
+      acquireParserLease: async () => {
+        if (reserved) return null;
+        reserved = true;
+        return 'резерв';
+      },
+      releaseParserLease: async () => assert.fail('Блокировка должна перейти парсеру'),
+    },
+    '@/lib/prisma': { prisma: { setting: { upsert: async () => { savedStart = true; } } } },
+    '@/lib/same-app-origin': { isSameAppOrigin: request => request.headers.get('origin') === 'https://app.example' },
+    '@/services/max-parser': { maxParser: { sync: async lease => {
+      assert.equal(lease, 'резерв');
+      starts += 1;
+    } } },
+    '@/services/yookassa': { reconcilePayments: async () => 0 },
+  });
+  const post = origin => route.POST(new Request('https://app.example/api/admin/parser/sync', { method: 'POST', headers: { Origin: origin } }));
+  assert.equal((await post('https://other.example')).status, 403);
+  const response = await post('https://app.example');
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), { running: true });
+  assert.equal(savedStart, true);
+  assert.equal(starts, 0);
+  assert.deepEqual(await (await post('https://app.example')).json(), { running: true, alreadyRunning: true });
+  await work();
+  assert.equal(starts, 1);
 });

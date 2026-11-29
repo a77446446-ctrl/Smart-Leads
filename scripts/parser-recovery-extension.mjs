@@ -23,6 +23,11 @@ export function originalBeforeRecovery(file, source) {
     ['        report_stage("закрытие браузера")\n', ''],
     ['    main()\n', '    main()'],
   ] : [
+    ['  sync: async (reservedLease?: string): Promise<SyncResult> => {', '  sync: async (): Promise<SyncResult> => {'],
+    ['    const leaseToken = reservedLease ?? await acquireParserLease();', '    const leaseToken = await acquireParserLease();'],
+    ["    const heartbeat = setInterval(() => {\n      void refreshParserLease(leaseToken).catch(() => console.error('[ПАРСЕР] Не удалось продлить блокировку прохода'));\n    }, 60_000);\n", ''],
+    ["      const { message, logs } = result;\n      if (message && !logs.some(log => log.msg.includes(message))) {\n        pushLog(logs, message, 'error');\n      }\n      await saveParserProgress(logs);\n", ''],
+    ['      clearInterval(heartbeat);\n', ''],
     ['async function runPlaywrightParse(chatUrl: string, account: ParserAccount, useThemedParser: boolean)', 'async function runPlaywrightParse(chatUrl: string, account: ParserAccount)'],
     ['  const photoEnvironment = useThemedParser ? await photoCaptureEnvironment() : {};', '  const photoEnvironment = await photoCaptureEnvironment();'],
     ["        PARSER_MODE: useThemedParser ? 'themed' : 'reference',\n", ''],

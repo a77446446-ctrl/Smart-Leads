@@ -12,10 +12,14 @@ export async function GET(request?: NextRequest) {
   if (denied) return denied;
   try {
     if (request?.nextUrl.searchParams.get('runtime') === 'true') {
-      const runtimeSettings = await prisma.setting.findMany({
-        where: { key: { in: ['maks_parsing_chats', 'sync_logs'] } },
-        select: { key: true, value: true },
-      });
+      const [runtimeSettings, activeRun] = await Promise.all([
+        prisma.setting.findMany({
+          where: { key: { in: ['maks_parsing_chats', 'sync_logs'] } },
+          select: { key: true, value: true },
+        }),
+        prisma.parserLease.findFirst({ where: { id: 'max-parser', lockedUntil: { gt: new Date() } }, select: { id: true } }),
+      ]);
+      runtimeSettings.push({ key: 'syncing', value: String(Boolean(activeRun)) });
       return NextResponse.json(runtimeSettings, { headers: { 'Cache-Control': 'no-store' } });
     }
     const [settings, activeTargetChats] = await Promise.all([

@@ -693,17 +693,26 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
 }
 
 export const maxParser = {
-  sync: async (): Promise<SyncResult> => {
-    const leaseToken = await acquireParserLease();
+  sync: async (reservedLease?: string): Promise<SyncResult> => {
+    const leaseToken = reservedLease ?? await acquireParserLease();
     if (!leaseToken) {
       return { success: true, skipped: true, leadsCount: 0, logs: [{ time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' }), msg: 'Парсер уже выполняется другим процессом', type: 'info' }] };
     }
     let leaseResult = 'ERROR';
+    const heartbeat = setInterval(() => {
+      void refreshParserLease(leaseToken).catch(() => console.error('[ПАРСЕР] Не удалось продлить блокировку прохода'));
+    }, 60_000);
     try {
       const result = await syncWithoutLease(leaseToken);
+      const { message, logs } = result;
+      if (message && !logs.some(log => log.msg.includes(message))) {
+        pushLog(logs, message, 'error');
+      }
+      await saveParserProgress(logs);
       leaseResult = result.success ? `SUCCESS:${result.leadsCount}` : `FAILED:${result.message || result.failedChats || 0}`;
       return result;
     } finally {
+      clearInterval(heartbeat);
       await releaseParserLease(leaseToken, leaseResult);
     }
   },

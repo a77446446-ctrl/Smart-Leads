@@ -7,10 +7,11 @@ const json = (body, init) => Response.json(body, init);
 test('сохранённые настройки и чат загружаются из базы после нового запроса', async () => {
   const secrets = loadTs('src/lib/security/secret-mask.ts', {});
   const rows = new Map([[secrets.POSITION_API_SETTING_KEY, 'шифротекст']]);
+  let lockedUntil = 0;
   const prisma = {
     setting: {
       findMany: async ({ where }) => [...rows]
-        .filter(([key]) => key !== where.key.not)
+        .filter(([key]) => where.key.in ? where.key.in.includes(key) : key !== where.key.not)
         .map(([key, value]) => ({ id: key, key, value })),
       findUnique: async ({ where }) => rows.has(where.key) ? { key: where.key, value: rows.get(where.key) } : null,
       upsert: async ({ where, create, update }) => {
@@ -20,6 +21,10 @@ test('сохранённые настройки и чат загружаются
       },
     },
     targetChat: { findMany: async () => [] },
+    parserLease: { findFirst: async ({ where }) => {
+      assert.equal(where.id, 'max-parser');
+      return lockedUntil > where.lockedUntil.gt.getTime() ? { id: where.id } : null;
+    } },
   };
   const route = loadTs('src/app/api/admin/settings/route.ts', {
     'next/server': { NextResponse: { json } },
@@ -49,6 +54,15 @@ test('сохранённые настройки и чат загружаются
   assert.deepEqual(JSON.parse(loaded.maks_parsing_chats), chat);
   assert.equal(loaded.maks_parser_auto, 'true');
   assert.equal(loaded.maks_parser_interval, '300');
+
+  const runtime = async () => {
+    const result = await route.GET({ nextUrl: new URL('https://app.example/api/admin/settings?runtime=true') });
+    return Object.fromEntries((await result.json()).map(row => [row.key, row.value]));
+  };
+  lockedUntil = Date.now() + 60_000;
+  assert.deepEqual(await runtime(), { maks_parsing_chats: JSON.stringify(chat), syncing: 'true' });
+  lockedUntil = Date.now() - 1;
+  assert.equal((await runtime()).syncing, 'false');
 });
 
 test('список аккаунтов восстанавливает файл сессии из базы перед выдачей статуса', async () => {
