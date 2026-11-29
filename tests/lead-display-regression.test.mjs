@@ -92,14 +92,15 @@ function loadComponent(relative, overrides = {}) {
 const { LeadText } = loadComponent('src/components/ui/LeadText.tsx');
 const { LeadCard } = loadComponent('src/components/cards/LeadCard.tsx');
 
-test('бесплатная новость читается без цены и покупки, старая бесплатная по цене заявка остаётся защищённой', () => {
+test('новость читается без доступа к контакту, старая бесплатная по цене заявка остаётся защищённой', () => {
   const lead = { id: 'news', title: 'Турнир', rawText: 'Футбол: +79991234567', category: { slug: 'sport' }, price: 0 };
-  const html = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...lead, accessMode: 'PUBLIC' }, onBuy() {} }));
-  assert.match(html, /tel:\+79991234567/);
-  assert.doesNotMatch(html, /ЗАБРАТЬ КОНТАКТ|КОНТАКТ СКРЫТ|БЕСПЛАТНО/);
+  const news = { ...lead, rawText: 'Сегодня футбольный турнир. '.repeat(20), publicationTheme: 'news', accessMode: 'PUBLIC' };
+  const html = renderToStaticMarkup(React.createElement(LeadCard, { lead: news, onBuy() {} }));
+  assert.match(html, /Открыть новость/);
+  assert.doesNotMatch(html, /tel:|забрать контакт|контакт скрыт|бесплатно/iu);
   const old = renderToStaticMarkup(React.createElement(LeadCard, { lead, onBuy() {} }));
   assert.doesNotMatch(old, /tel:\+79991234567/);
-  assert.match(old, /ЗАБРАТЬ КОНТАКТ/);
+  assert.match(old, /Забрать контакт/);
 });
 
 test('местоположение показывает город, а без города — метро или адрес в тексте', () => {
@@ -140,7 +141,7 @@ test('карточка показывает внизу город и цену б
     }));
     assert.equal((html.match(/улица Лукьянова, дом 5/g) || []).length, 1);
     assert.match(html, /Москва/u);
-    assert.match(html, price ? /150 ₽/u : /БЕСПЛАТНО/u);
+    assert.match(html, price ? /Контакт за 150 ₽/u : /Контакт бесплатно/u);
     assert.doesNotMatch(html, /Доступ:|АДРЕС В ТЕКСТЕ/u);
   }
   const html = renderToStaticMarkup(React.createElement(LeadCard, {

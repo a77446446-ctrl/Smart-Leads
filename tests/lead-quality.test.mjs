@@ -63,7 +63,7 @@ test('контакт обязателен по умолчанию и отклю�
   assert.match(outbox, /!data\.allowContactless\s*&&\s*!hasActionableLeadContact/);
   assert.match(outbox, /throw new LeadContactRequiredError/);
   assert.match(outbox, /!delivery\.lead\.allowContactless\s*&&\s*!hasActionableLeadContact/);
-  assert.match(leadsApi, /\.filter\(\(lead\) => lead\.allowContactless[\s\S]*hasActionableLeadContact/);
+  assert.match(leadsApi, /\.filter\(\(lead\) => lead\.accessMode === 'PUBLIC' \|\| lead\.allowContactless[\s\S]*hasActionableLeadContact/);
 });
 
 test('технический фильтр пропускает пользовательский текст и отклоняет только заглушки', () => {

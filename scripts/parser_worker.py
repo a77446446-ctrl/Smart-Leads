@@ -346,10 +346,10 @@ def run_parser(session_id, chat_url):
             save_session(target, context, {**meta, "proxy": None, "formatVersion": 2})
             checkpoint(result(requested_chat_url, "OK", title=title, messages=messages))
             if photos is not None:
-                report_stage("обработка фотографий")
-                photos.enrich(messages)
                 report_stage("обработка реакций")
                 enrich_engagement(page, messages)
+                report_stage("обработка фотографий")
+                photos.enrich(messages)
 
             empty_error = None
             if not messages:

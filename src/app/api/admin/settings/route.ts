@@ -15,7 +15,7 @@ export async function GET(request?: NextRequest) {
     if (request?.nextUrl.searchParams.get('runtime') === 'true') {
       const [runtimeSettings, activeRun] = await Promise.all([
         prisma.setting.findMany({
-          where: { key: { in: ['maks_parsing_chats', 'sync_logs'] } },
+          where: { key: { in: ['maks_parsing_chats', 'sync_logs', 'maks_parser_last_run'] } },
           select: { key: true, value: true },
         }),
         prisma.parserLease.findFirst({ where: { id: 'max-parser', lockedUntil: { gt: new Date() } }, select: { id: true } }),

@@ -8,6 +8,8 @@ import * as engagement from '../src/lib/lead-engagement.ts';
 
 class AuthenticationError extends Error {}
 const next = { NextResponse: { json: (body, init) => Response.json(body, init) } };
+const themeSettings = loadTs('src/lib/application-theme.ts', {});
+const publicationPolicy = loadTs('src/lib/publication-policy.ts', {});
 
 test('лента открывает контакты только явно бесплатной публикации, старый лид остаётся закрытым', async () => {
   const rows = ['PUBLIC', 'CONTACT', undefined].map((accessMode, index) => ({
@@ -16,9 +18,10 @@ test('лента открывает контакты только явно бе�
   }));
   const route = loadTs('src/app/api/leads/route.ts', {
     '@/lib/lead-engagement': engagement,
+    '@/lib/application-theme': themeSettings, '@/lib/publication-policy': publicationPolicy,
     'next/server': next,
     '@/lib/auth/current-user': { AuthenticationError, requireCurrentUser: async () => ({ id: 'reader' }) },
-    '@/lib/prisma': { prisma: { lead: { findMany: async () => rows } } },
+    '@/lib/prisma': { prisma: { setting: { findUnique: async () => null }, lead: { findMany: async () => rows } } },
     '@/lib/redact-contact': contacts, '@/lib/lead-title': titles, '@/lib/lead-content': content,
   });
   const response = await route.GET(new Request('https://app.example/api/leads'));
@@ -30,6 +33,40 @@ test('лента открывает контакты только явно бе�
     assert.equal(row.phone, null);
   }
   assert.ok(body.every(row => row.sourceChat === null));
+});
+
+test('лента новостей читает только публичную тему и удаляет контакты, сохраняя фото и статистику', async () => {
+  const text = 'RT на русском\nRT на русском\nВ городе открылась новая выставка\nТелефон: +7 999 123-45-67\nКонтакты (ссылки): https://max.ru/channel';
+  const news = {
+    id: 'news-post', rawText: text, title: 'RT на русском', category: { slug: 'other', name: 'Другое' },
+    accessMode: 'PUBLIC', publicationTheme: 'news', phone: '+79991234567',
+    media: [{ id: 'photo', mimeType: 'image/png' }],
+    sourceEngagement: { body: text, show: true, reactions: [{ count: '17', emoji: '👍' }], views: '8,1К', time: '16:17' },
+  };
+  const legacy = { ...news, id: 'legacy', publicationTheme: null, accessMode: 'CONTACT' };
+  const route = loadTs('src/app/api/leads/route.ts', {
+    'next/server': next,
+    '@/lib/auth/current-user': { AuthenticationError, requireCurrentUser: async () => ({ id: 'reader' }) },
+    '@/lib/prisma': { prisma: {
+      setting: { findUnique: async () => ({ value: 'news' }) },
+      lead: { findMany: async ({ where }) => {
+        assert.equal(where.accessMode, 'PUBLIC');
+        assert.equal(where.publicationTheme, 'news');
+        return [legacy, news].filter(lead => lead.accessMode === where.accessMode && lead.publicationTheme === where.publicationTheme);
+      } },
+    } },
+    '@/lib/lead-engagement': engagement, '@/lib/application-theme': themeSettings, '@/lib/publication-policy': publicationPolicy,
+    '@/lib/redact-contact': contacts, '@/lib/lead-title': titles, '@/lib/lead-content': content,
+  });
+  const response = await route.GET(new Request('https://app.example/api/leads'));
+  assert.equal(response.headers.get('X-Application-Theme'), 'news');
+  const rows = await response.json();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].rawText, 'В городе открылась новая выставка');
+  assert.equal(rows[0].title, rows[0].rawText);
+  assert.equal(rows[0].phone, null);
+  assert.deepEqual(rows[0].media, news.media);
+  assert.deepEqual(rows[0].sourceEngagement, { ...news.sourceEngagement, body: '' });
 });
 
 test('прямой запрос покупки бесплатной публикации не меняет баланс, статус и покупки', async () => {

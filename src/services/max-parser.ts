@@ -545,7 +545,6 @@ async function saveChats(chats: ParserChat[]): Promise<void> {
 }
 
 async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
-  const useThemedParser = process.env.PARSER_MODE === 'themed';
   const logs: LogEntry[] = [];
   let leadsCount = 0;
   let failedChats = 0;
@@ -573,6 +572,8 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
     const analyzer = await aiService.prepare();
     const referenceProcessor: typeof processMessage = (message, url, title, parseAll, chatLogs) =>
       processMessage(message, url, title, parseAll, chatLogs, analyzer.processLead);
+    const processReceivedMessage = await selectMessageProcessor(referenceProcessor, analyzer);
+    const useThemedParser = processReceivedMessage !== referenceProcessor || process.env.PARSER_MODE === 'themed';
     pushLog(logs, analyzer.status);
 
     const maxPerCycle = positiveIntEnv('PARSER_MAX_CHATS_PER_CYCLE', 100, 1, 500);
@@ -649,7 +650,6 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
         }
 
       let chatLeads = 0;
-      const processReceivedMessage = useThemedParser ? await selectMessageProcessor(referenceProcessor, analyzer) : referenceProcessor;
       for (const message of worker.messages) {
         if (await processReceivedMessage(message, chatUrl, title, item.chat.parseAll, logs)) {
           leadsCount += 1;

@@ -3,6 +3,8 @@
 export function originalBeforeRecovery(file, source) {
   source = source.replace(/\r\n/g, '\n');
   const changes = file === 'worker' ? [
+    ['                report_stage("обработка реакций")\n                enrich_engagement(page, messages)\n                report_stage("обработка фотографий")\n                photos.enrich(messages)',
+      '                report_stage("обработка фотографий")\n                photos.enrich(messages)\n                report_stage("обработка реакций")\n                enrich_engagement(page, messages)'],
     // Режим MAKS Lead Hub возвращает исходное чтение сообщений, сохраняя диагностику.
     ['    use_themed_parser = os.environ.get("PARSER_MODE") == "themed"\n', ''],
     ['            photos = MessagePhotos(page) if use_themed_parser else None', '            photos = MessagePhotos(page)'],
@@ -23,6 +25,10 @@ export function originalBeforeRecovery(file, source) {
     ['        report_stage("закрытие браузера")\n', ''],
     ['    main()\n', '    main()'],
   ] : [
+    // Сохранённая тема включает тематический режим до запуска worker.
+    ['    const processReceivedMessage = await selectMessageProcessor(referenceProcessor, analyzer);\n    const useThemedParser = processReceivedMessage !== referenceProcessor || process.env.PARSER_MODE === \'themed\';\n', ''],
+    ['async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {\n', "async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {\n  const useThemedParser = process.env.PARSER_MODE === 'themed';\n"],
+    ['      let chatLeads = 0;\n', '      let chatLeads = 0;\n      const processReceivedMessage = useThemedParser ? await selectMessageProcessor(referenceProcessor, analyzer) : referenceProcessor;\n'],
     // Выбор провайдера добавляет только точки анализа и записи результата в журнал.
     ["import { aiService, type LeadAnalyzer, type ProcessedLead } from './ai';", "import { aiService, type ProcessedLead } from './ai';"],
     ["  analyze: LeadAnalyzer['processLead'] = aiService.processLead,\n", ''],

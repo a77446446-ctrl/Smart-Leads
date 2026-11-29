@@ -6,12 +6,15 @@ import { MapPin, Clock, Phone, Link as LinkIcon } from 'lucide-react';
 import { LeadText, LeadIcon } from '@/components/ui/LeadText';
 import { leadMapLabel } from '@/lib/lead-map-link';
 import { leadLocationLabel } from '@/lib/lead-location';
+import { isApplicationThemeId, themePresentation, type ApplicationThemeId } from '@/lib/application-theme';
+import { themeHasPublications } from '@/lib/publication-policy';
 
 interface LeadCardProps {
   lead: any;
   onBuy?: (id: string) => void;
   isPurchased?: boolean;
   highlighted?: boolean;
+  feedTheme?: ApplicationThemeId | null;
 }
 
 const phoneContactClass = 'm-1 inline-flex items-center gap-1 whitespace-nowrap rounded border border-black bg-accent px-1.5 py-0.5 align-middle text-[11px] font-black text-black';
@@ -20,20 +23,25 @@ const linkContactClass = 'm-1 inline-flex items-center gap-1 whitespace-nowrap r
 function formatLeadCreatedAt(value: unknown): string {
   const date = new Date(String(value || ''));
   if (!Number.isFinite(date.getTime())) return 'Время не указано';
-  const time = date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-  const day = date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+  const time = date.toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' });
+  const day = date.toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit' });
   return `${time}, ${day}`;
 }
 
-export const LeadCard = ({ lead, onBuy, isPurchased, highlighted }: LeadCardProps) => {
+export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme }: LeadCardProps) => {
   const [expanded, setExpanded] = useState(false);
 
   const isInfo = lead.category?.slug === 'info' || lead.category?.name?.toLowerCase().includes('инфо');
   const isPublic = lead.accessMode === 'PUBLIC';
+  const theme = isApplicationThemeId(lead.publicationTheme) ? lead.publicationTheme : feedTheme;
+  const presentation = themePresentation(theme);
+  const canBuy = Boolean(onBuy && !isPurchased && !isInfo && !isPublic);
+  const hasDetails = Boolean(canBuy && presentation.detailsLabel);
+  const displayDate = lead.publishedAt || lead.createdAt;
 
   // Mask contacts if it's not purchased yet, regardless of price
   const shouldMask = !isPurchased && !isInfo && !isPublic;
-  const locationLabel = leadLocationLabel(lead.rawText, lead.city);
+  const locationLabel = theme === 'news' ? '' : leadLocationLabel(lead.rawText, lead.city);
 
   const renderTextWithLinks = (text: string, truncateAt?: number, markAddresses = true) => {
     if (!text) return null;
@@ -150,9 +158,9 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted }: LeadCardProp
               </span>
             )}
           </div>
-          <div title="Добавлено в приложение" className="flex items-center text-[#666] text-[11px] font-medium gap-1 ml-2 shrink-0">
+          <div title={lead.publishedAt ? 'Время публикации в MAX (МСК)' : 'Добавлено в приложение (МСК)'} className="flex items-center text-[#666] text-[11px] font-medium gap-1 ml-2 shrink-0">
             <Clock size={12} aria-hidden="true" />
-            {formatLeadCreatedAt(isPublic ? lead.publishedAt || lead.createdAt : lead.createdAt)}
+            {formatLeadCreatedAt(displayDate)}
           </div>
         </div>
 
@@ -168,19 +176,19 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted }: LeadCardProp
           {expanded ? renderTextWithLinks(lead.rawText) : renderTextWithLinks(lead.rawText, 280)}
         </p>
 
-        {(lead.rawText?.length || 0) > 280 && (
+        {((lead.rawText?.length || 0) > 280 || hasDetails) && (
           <button 
             onClick={() => setExpanded(!expanded)}
             aria-expanded={expanded}
             className="text-zinc-700 text-xs font-semibold hover:text-black mb-4 border-b border-zinc-300 pb-0.5"
           >
-            {expanded ? 'Скрыть' : 'Подробнее...'}
+            {expanded ? 'Свернуть' : hasDetails ? presentation.detailsLabel : isPublic && theme ? presentation.actionLabel : 'Подробнее'}
           </button>
         )}
         <LeadEngagement value={lead.sourceEngagement} />
       </div>
       
-      <div className="flex flex-wrap items-start justify-between gap-3 mt-auto pt-4 border-t border-[#ddd] relative">
+      {(locationLabel || (!isInfo && !isPublic)) && <div className="flex flex-wrap items-start justify-between gap-3 mt-auto pt-4 border-t border-[#ddd] relative">
         {locationLabel && <div className="flex min-w-0 flex-1 items-start gap-1.5 text-[#666] text-xs font-bold z-10 relative">
           <LeadIcon kind={/^метро\s/iu.test(locationLabel) ? 'metro' : 'location'} />
           <span className="min-w-0 whitespace-pre-wrap break-words">{renderTextWithLinks(locationLabel, undefined, false)}</span>
@@ -188,18 +196,18 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted }: LeadCardProp
         {!isInfo && !isPublic && (
           <div className="ml-auto shrink-0 text-[11px] font-black uppercase bg-white text-black px-2 py-1 border border-black shadow-[2px_2px_0_0_var(--accent)] z-10 relative">
             {lead.category?.paymentMode === 'SUBSCRIPTION' || lead.category?.paymentMode === 'PRO'
-              ? 'ПО ПОДПИСКЕ' 
-              : lead.price > 0 ? `${lead.price} ₽` : 'БЕСПЛАТНО'}
+              ? 'Контакт по подписке'
+              : lead.price > 0 ? `Контакт за ${lead.price} ₽` : 'Контакт бесплатно'}
           </div>
         )}
-      </div>
+      </div>}
 
-      {onBuy && !isPurchased && !isInfo && !isPublic && (
+      {canBuy && (!hasDetails || expanded) && (
         <button 
-          onClick={() => onBuy(lead.id)}
+          onClick={() => onBuy?.(lead.id)}
           className="w-full mt-5 py-4 bg-accent text-black font-black text-sm border border-black hover:brightness-95 active:scale-[0.98] transition-all flex items-center justify-center gap-2 uppercase tracking-tighter"
         >
-          [ ЗАБРАТЬ КОНТАКТ ]
+          {theme && !themeHasPublications(theme) ? presentation.actionLabel : 'Забрать контакт'}
         </button>
       )}
 

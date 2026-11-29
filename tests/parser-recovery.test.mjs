@@ -117,6 +117,8 @@ test('ссылка с hash сохраняет исходный адрес для
 test('после восстановления текста очередь проходит все чаты и сохраняет каждый итог', async () => {
   const chats = [1, 2, 3].map(number => ({ name: 'Чат ' + number, url: url + number, parseAll: true }));
   const results = [], processed = [], saved = [], journals = [];
+  let savedTheme = false;
+  let themedMessages = 0;
   const account = { id: 'test', name: 'Тест', sessionFile: 'test.json' };
   const context = vm.createContext({
     console, Date, process: { env: {} }, setTimeout: callback => { queueMicrotask(callback); },
@@ -124,13 +126,17 @@ test('после восстановления текста очередь про
     mergeTargetChats: () => chats, positiveIntEnv: () => 100, MAX_CHATS_CONFIG: 1000,
     normalizeMaxChatUrl: value => value, refreshParserLease: async () => true,
     runPlaywrightParse: async (chatUrl, _account, useThemedParser) => {
-      assert.equal(useThemedParser, false);
+      assert.equal(useThemedParser, savedTheme);
       processed.push(chatUrl);
       return { ...snapshot, error: processed.length === 1 ? 'Текст сохранён; медиа прерваны' : undefined };
     },
     persistParserSessionFile: async () => {}, recordAccountResult: async (_account, result) => results.push(result.status),
     aiService: { prepare: async () => ({ status: 'ИИ выключен', processLead: async () => ({}), summary: () => null }) },
-    selectMessageProcessor: async () => { assert.fail('Подключился тематический обработчик'); }, processMessage: async () => true,
+    selectMessageProcessor: async reference => savedTheme ? async (...args) => {
+      themedMessages++;
+      return reference(...args);
+    } : reference,
+    processMessage: async () => true,
     safeParserError: String, failedWorker: () => { throw new Error('Непредвиденная ошибка worker'); },
     pushLog: (logs, msg) => logs.push({ msg }), saveChats: async rows => saved.push(JSON.parse(JSON.stringify(rows))),
     saveParserProgress: async logs => journals.push(JSON.parse(JSON.stringify(logs))),
@@ -145,16 +151,27 @@ test('после восстановления текста очередь про
   assert.deepEqual(results, ['OK', 'OK', 'OK']);
   assert.equal(saved.filter(rows => rows.length === 1 && rows[0].lastRunLeadsCount === 1 && rows[0].lastParsedAt).length, 3);
   assert.ok(journals.some(logs => logs.some(log => log.msg.includes('Начат проход'))));
+  savedTheme = true;
+  const thematicResult = await context.syncWithoutLease('lease');
+  assert.equal(thematicResult.success, true);
+  assert.equal(thematicResult.leadsCount, 3);
+  assert.equal(themedMessages, 3);
 });
 
 test('автопарсинг повторяет проход после пяти минут и пропускает ранний вызов', async () => {
   const settings = new Map([['maks_parser_auto', 'true'], ['maks_parser_interval', '300']]);
-  let now = 1000000, runs = 0;
+  let now = 1000000, runs = 0, occupied = false;
   class Clock extends Date { static now() { return now; } }
   const context = vm.createContext({
     console, Date: Clock, NextResponse: { json: value => value }, process: { env: {} },
     verifyBearerSecret: () => true,
-    maxParser: { sync: async () => { runs++; return { success: true, leadsCount: 1, logs: [] }; } },
+    acquireParserLease: async () => occupied ? null : 'токен прохода',
+    releaseParserLease: async () => {},
+    maxParser: { sync: async token => {
+      assert.equal(token, 'токен прохода');
+      runs++;
+      return { success: true, leadsCount: 1, logs: [] };
+    } },
     prisma: { setting: {
       findUnique: async ({ where }) => settings.has(where.key) ? { value: settings.get(where.key) } : null,
       upsert: async ({ where, update }) => settings.set(where.key, update.value),
@@ -167,9 +184,13 @@ test('автопарсинг повторяет проход после пяти
   now += 10000;
   assert.equal((await context.POST(request)).skipped, true);
   now += 290000;
+  occupied = true;
+  assert.equal((await context.POST(request)).skipped, true);
+  assert.equal(settings.get('maks_parser_last_run'), '1000000');
+  occupied = false;
   assert.equal((await context.POST(request)).success, true);
   assert.equal(runs, 2);
-  assert.equal(settings.get('syncing'), 'false');
+  assert.equal(settings.get('maks_parser_last_run'), '1300000');
 });
 
 test('ручной запуск подтверждается до начала обхода и повторный запрос использует занятый проход', async () => {

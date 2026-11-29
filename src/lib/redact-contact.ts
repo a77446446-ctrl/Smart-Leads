@@ -1,4 +1,4 @@
-const CONTACT_PATTERN = /(https?:\/\/[^\s]+|(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(?:\/[^\s]*)?|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|@[a-zA-Z0-9_]+|(?:\+?7|8)[\s-]?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}|\b\d{10}\b)/gi;
+const CONTACT_PATTERN = /(https?:\/\/[^\s]+|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(?:\/[^\s]*)?|@[a-zA-Z0-9_]+|(?:\+?7|8)[\s-]?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}|\b\d{10}\b)/gi;
 
 import { leadMapLabel } from './lead-map-link.ts';
 
@@ -15,6 +15,22 @@ export function redactContactInfo(value: string, preserveType: boolean = false):
     if (match.match(/(?:\+?7|8)[\s-]?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}|\b\d{10}\b/)) return '[контакт скрыт:phone]';
     return '[контакт скрыт:link]';
   });
+}
+
+export function removeNewsContacts(value: string, sourceName?: string): string {
+  const body = value.split(/^[ \t]*Контакты\s*\(ссылки\)\s*:/imu, 1)[0].split('\n')
+    .map(line => line.replace(CONTACT_PATTERN, '')
+      .replace(/\[(?:контакт скрыт(?::(?:phone|link|yandex))?|ссылка скрыта)\]|контакт скрыт/giu, '')
+      .trimEnd())
+    .filter(line => !/^\s*(?:(?:контакты?|телефон|ссылка|почта)\s*[:—-][\s,;:—-]*|[,;:—-]+)$/iu.test(line))
+    .join('\n').trim();
+  const lines = body.split('\n');
+  const first = lines[0].trim();
+  if (first && (first === sourceName?.trim() || first === lines[1]?.trim())) {
+    const content = lines.findIndex(line => line.trim() && line.trim() !== first);
+    if (content > 0) return lines.slice(content).join('\n');
+  }
+  return body;
 }
 export function extractContactInfo(value: string): string[] {
   const matches = value.match(CONTACT_PATTERN) || [];

@@ -61,7 +61,9 @@ test('сохранённые настройки и чат загружаются
     return Object.fromEntries((await result.json()).map(row => [row.key, row.value]));
   };
   lockedUntil = Date.now() + 60_000;
-  assert.deepEqual(await runtime(), { maks_parsing_chats: JSON.stringify(chat), syncing: 'true' });
+  const startedAt = String(Date.now());
+  rows.set('maks_parser_last_run', startedAt);
+  assert.deepEqual(await runtime(), { maks_parsing_chats: JSON.stringify(chat), maks_parser_last_run: startedAt, syncing: 'true' });
   lockedUntil = Date.now() - 1;
   assert.equal((await runtime()).syncing, 'false');
 });

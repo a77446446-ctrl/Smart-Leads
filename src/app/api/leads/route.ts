@@ -2,10 +2,12 @@ import { NextResponse } from 'next/server';
 import type { Prisma } from '@prisma/client';
 import { AuthenticationError, requireCurrentUser } from '@/lib/auth/current-user';
 import { prisma } from '@/lib/prisma';
-import { hasActionableLeadContact, redactContactInfo } from '@/lib/redact-contact';
+import { hasActionableLeadContact, redactContactInfo, removeNewsContacts } from '@/lib/redact-contact';
 import { buildLeadTitle } from '@/lib/lead-title';
 import { uniqueLeadCards, cleanLeadText } from '@/lib/lead-content';
 import { presentLeadEngagement } from '@/lib/lead-engagement';
+import { APPLICATION_THEME_SETTING_KEY, isApplicationThemeId } from '@/lib/application-theme';
+import { themeHasPublications } from '@/lib/publication-policy';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +38,8 @@ export async function GET(request: Request) {
     const takeParam = Number(searchParams.get('take') || '100');
     const take = Number.isInteger(takeParam) ? Math.min(Math.max(takeParam, 1), 200) : 100;
 
-    const where: Prisma.LeadWhereInput = { deletedAt: null };    if (leadId) {
+    const where: Prisma.LeadWhereInput = { deletedAt: null };
+    if (leadId) {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(leadId)) {
         return NextResponse.json({ error: 'Некорректный идентификатор лида' }, { status: 400 });
       }
@@ -52,6 +55,20 @@ export async function GET(request: Request) {
       where.OR = [{ expiresAt: null }, { expiresAt: { gt: new Date() } }];
       // После пересчёта ключей копии не занимают лимит выдачи. Прямые ссылки остаются рабочими.
       if (!leadId) where.duplicateOfId = null;
+    }
+
+    const themeSetting = !owned && !leadId ? await withRetry(() => prisma.setting.findUnique({
+      where: { key: APPLICATION_THEME_SETTING_KEY }, select: { value: true },
+    })) : null;
+    const theme = isApplicationThemeId(themeSetting?.value) ? themeSetting.value : null;
+    if (theme) {
+      if (themeHasPublications(theme)) {
+        where.accessMode = 'PUBLIC';
+        where.publicationTheme = theme;
+      } else {
+        where.accessMode = 'CONTACT';
+        where.AND = [{ OR: [{ publicationTheme: theme }, { publicationTheme: null }] }];
+      }
     }
 
     const databaseTake = owned ? take : Math.min(take * 3, 600);
@@ -86,16 +103,17 @@ export async function GET(request: Request) {
     const visibleLeads = owned
       ? leads
       : uniqueLeadCards(leads
-        .filter((lead) => lead.allowContactless
+        .filter((lead) => lead.accessMode === 'PUBLIC' || lead.allowContactless
           || lead.category.slug === 'info'
           || hasActionableLeadContact([lead.title, lead.rawText, lead.phone || ''].join('\n')))
         ).slice(0, take);
 
     return NextResponse.json(visibleLeads.map((lead) => {
       const isPublic = lead.accessMode === 'PUBLIC';
-      const title = isPublic ? lead.title : buildLeadTitle(lead.rawText, lead.title);
       const presentation = presentLeadEngagement(lead.rawText, lead.sourceEngagement);
-      const cleanedText = isPublic ? presentation.text : cleanLeadText(presentation.text);
+      const isNews = isPublic && lead.publicationTheme === 'news';
+      const cleanedText = isNews ? removeNewsContacts(presentation.text) : isPublic ? presentation.text : cleanLeadText(presentation.text);
+      const title = isNews ? (cleanedText ? buildLeadTitle(cleanedText) : 'Новость') : isPublic ? lead.title : buildLeadTitle(lead.rawText, lead.title);
       // Тело статистики тоже может содержать контакты: в ответ отдаём только счётчики.
       const sourceEngagement = presentation.engagement?.show
         ? { ...presentation.engagement, body: '', show: true } : null;
@@ -104,18 +122,19 @@ export async function GET(request: Request) {
         sourceEngagement,
         title,
         rawText: cleanedText,
+        ...(isNews ? { phone: null, sourceChat: null } : {}),
         isPurchased: true,
       } : {
         ...lead,
         sourceEngagement,
         title: isPublic ? title : redactContactInfo(title, true),
         rawText: isPublic ? cleanedText : redactContactInfo(cleanedText, true),
-        phone: isPublic ? lead.phone : null,
+        phone: isPublic && !isNews ? lead.phone : null,
         sourceChat: null,
         isPurchased: false,
         media: isPublic ? lead.media : [],
       };
-    }));
+    }), { headers: { 'Cache-Control': 'private, no-store', ...(theme ? { 'X-Application-Theme': theme } : {}) } });
   } catch (error) {
     if (error instanceof AuthenticationError) {
       return NextResponse.json({ error: error.message }, { status: 401 });

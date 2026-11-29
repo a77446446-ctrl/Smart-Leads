@@ -10,11 +10,12 @@ DOM_SCRIPT = Path(__file__).with_name('parser_message_dom.js').read_text(encodin
 
 def enrich_engagement(page, messages):
     try:
-        work_deadline = deadline(35)
+        work_deadline = deadline(15)
         screenshots = 0
-        if time.monotonic() >= work_deadline:
+        budget_ms = int((work_deadline - time.monotonic()) * 1000)
+        if budget_ms <= 0:
             return
-        engagements = page.evaluate(DOM_SCRIPT, messages)
+        engagements = page.evaluate(DOM_SCRIPT, {'messages': messages, 'budgetMs': budget_ms})
         # Сначала свежие посты: они первыми появятся в ленте.
         for index in range(min(len(messages), len(engagements)) - 1, -1, -1):
             message, engagement = messages[index], engagements[index]

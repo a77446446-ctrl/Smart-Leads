@@ -113,7 +113,9 @@ export default function SettingsPage() {
   const [parseTimeEnd, setParseTimeEnd] = useState<string>('23:00');
   const [parseTimeEnabled, setParseTimeEnabled] = useState<boolean>(true);
   const [leadRetentionDays, setLeadRetentionDays] = useState<number>(7);
-  const [nextRunSeconds, setNextRunSeconds] = useState<number | null>(null);
+  const [lastParserRun, setLastParserRun] = useState(0);
+  const [clock, setClock] = useState(() => Date.now());
+  const nextRunSeconds = lastParserRun > 0 ? Math.max(0, Math.ceil((lastParserRun + parseInterval * 1000 - clock) / 1000)) : 0;
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [newChat, setNewChat] = useState('');
   const [parsingChats, setParsingChats] = useState<Chat[]>([]);
@@ -280,6 +282,9 @@ export default function SettingsPage() {
       if (!Array.isArray(data)) throw new Error('Сервер не вернул настройки');
       const settingsMap: Record<string, string> = {};
       data.forEach(s => settingsMap[s.key] = s.value);
+      const lastRun = Number(settingsMap['maks_parser_last_run']);
+      setLastParserRun(Number.isFinite(lastRun) && lastRun > 0 ? lastRun : 0);
+      setClock(Date.now());
       
       // Фоновое обновление меняет только статистику, сохраняя редактируемые настройки.
       if (silent) {
@@ -369,17 +374,6 @@ export default function SettingsPage() {
         } catch(e) {}
       }
 
-      const lastRunStr = settingsMap['maks_parser_last_run'];
-      if (lastRunStr) {
-          const lastRun = parseInt(lastRunStr, 10);
-          const elapsed = (Date.now() - lastRun) / 1000;
-          let remaining = Math.max(interval, 60) - elapsed;
-          if (remaining < 0) remaining = 0;
-          setNextRunSeconds(Math.floor(remaining));
-      } else if (!silent) {
-          // Открытие формы не изменяет время запуска планировщика.
-          setNextRunSeconds(Math.max(interval, 60));
-      }
       settingsLoadedRef.current = true;
       setSettingsLoaded(true);
       setLoadError('');
@@ -629,11 +623,6 @@ export default function SettingsPage() {
   const handleAutoParseToggle = (enabled: boolean) => {
     setAutoParseEnabled(enabled);
     setHasUnsavedChanges(true);
-    if (enabled) {
-      setNextRunSeconds(parseInterval);
-    } else {
-      setNextRunSeconds(null);
-    }
     addLog(enabled ? 'Авто-парсинг включен' : 'Авто-парсинг отключен', 'info');
   };
 
@@ -673,20 +662,10 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
-    if (!autoParseEnabled || syncing) {
-      if (!autoParseEnabled) setNextRunSeconds(null);
-      return;
-    }
-
-    const countdown = setInterval(() => {
-      setNextRunSeconds(prev => {
-        if (prev === null) return null;
-        return prev > 0 ? prev - 1 : 0;
-      });
-    }, 1000);
-
+    if (!autoParseEnabled) return;
+    const countdown = setInterval(() => setClock(Date.now()), 1000);
     return () => clearInterval(countdown);
-  }, [autoParseEnabled, syncing]);
+  }, [autoParseEnabled]);
 
   const isInsideParsingWindow = () => {
     if (!parseTimeEnabled || !parseTimeStart || !parseTimeEnd) return true;
@@ -703,20 +682,6 @@ export default function SettingsPage() {
     }
   };
 
-  useEffect(() => {
-    if (nextRunSeconds === 0 && !syncing && autoParseEnabled) {
-      if (sessions.length > 0) {
-        if (isInsideParsingWindow()) {
-          // DO NOT CALL handleSync() from the frontend.
-          // Let the backend cron handle the actual parsing to avoid race conditions.
-          // Just reset the timer.
-        } else {
-          addLog('Вне рабочего времени (МСК). Парсинг отложен.', 'info');
-        }
-      }
-      setNextRunSeconds(parseInterval);
-    }
-  }, [nextRunSeconds, syncing, autoParseEnabled, parseInterval, sessions.length, parseTimeStart, parseTimeEnd, parseTimeEnabled]);
 
   const addChat = async () => {
     if (!newChat) return;
@@ -1337,7 +1302,8 @@ export default function SettingsPage() {
                 {syncing ? 'РАБОТАЕТ СЕЙЧАС' : 
                  !autoParseEnabled ? 'РУЧНОЙ РЕЖИМ' : 
                  !isInsideParsingWindow() ? 'СТОП' : 
-                 `В ОЧЕРЕДИ ${nextRunSeconds !== null ? `${Math.floor(nextRunSeconds/60)}:${String(nextRunSeconds % 60).padStart(2,'0')}` : ''}`}
+                 nextRunSeconds === 0 ? 'ОЖИДАНИЕ ПЛАНИРОВЩИКА' :
+                 `В ОЧЕРЕДИ ${Math.floor(nextRunSeconds / 60)}:${String(nextRunSeconds % 60).padStart(2, '0')}`}
               </span>
               <select
                 value={parseInterval}

@@ -5,6 +5,7 @@ import { LeadCard } from '@/components/cards/LeadCard';
 import { useUser } from '@/store/useUser';
 import { Search, Filter, Loader2 } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
+import { isApplicationThemeId, themePresentation, type ApplicationThemeId } from '@/lib/application-theme';
 
 
 export default function DashboardPage() {
@@ -13,6 +14,8 @@ export default function DashboardPage() {
   const router = useRouter();
   const focusedLeadId = searchParams.get('lead');
   const [leads, setLeads] = useState<any[]>([]);
+  const [theme, setTheme] = useState<ApplicationThemeId | null>(null);
+  const presentation = themePresentation(theme);
   const [loading, setLoading] = useState(true);
   const [activeCategory, setActiveCategory] = useState('all');
   const [activeCity, setActiveCity] = useState('all');
@@ -31,6 +34,8 @@ export default function DashboardPage() {
       if (!response.ok) throw new Error(`Сервер вернул ${response.status}`);
       const data = await response.json();
       if (Array.isArray(data)) {
+        const savedTheme = response.headers.get('X-Application-Theme') ?? (focusedLeadId ? data[0]?.publicationTheme : null);
+        setTheme(isApplicationThemeId(savedTheme) ? savedTheme : null);
         setLeads(data);
       } else {
         console.error('API returned non-array:', data);
@@ -106,7 +111,7 @@ export default function DashboardPage() {
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-[#999]" size={18} />
           <input 
             type="text" 
-            placeholder="Поиск заказов..." 
+            placeholder={presentation.searchPlaceholder}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full bg-white border border-black py-4 pl-12 pr-4 text-sm focus:outline-none focus:ring-1 focus:ring-black transition-colors placeholder:text-[#999] text-black"
@@ -125,7 +130,7 @@ export default function DashboardPage() {
                   : 'bg-white text-black hover:bg-gray-100'
                 }`}
               >
-                Все
+                {presentation.allCategoriesLabel}
               </button>
               {availableCategories.map((catName: string) => (
                 <button
@@ -184,10 +189,10 @@ export default function DashboardPage() {
       {/* Leads List */}
       <div className="space-y-4">
         <div className="flex justify-between items-center px-1">
-          <h2 className="text-sm font-black text-black/50 uppercase tracking-widest">Свежие лиды</h2>
+          <h2 className="text-sm font-black text-black/50 uppercase tracking-widest">{theme ? presentation.feedTitle : 'Свежие лиды'}</h2>
           <button onClick={() => fetchLeads(true)} className="text-black text-xs font-black flex items-center gap-1 hover:text-black/70 transition-colors">
             <Filter size={14} />
-            Обновить
+            {theme ? presentation.refreshLabel : 'Обновить'}
           </button>
         </div>
 
@@ -195,11 +200,11 @@ export default function DashboardPage() {
           <div className="flex justify-center py-20"><Loader2 className="animate-spin text-accent" size={32} /></div>
         ) : filteredLeads.length > 0 ? (
           filteredLeads.map((lead) => (
-            <LeadCard key={lead.id} lead={lead} onBuy={handleBuyLead} highlighted={lead.id === focusedLeadId} />
+            <LeadCard key={lead.id} lead={lead} onBuy={handleBuyLead} highlighted={lead.id === focusedLeadId} feedTheme={theme} />
           ))
         ) : (
-          <div className="text-center py-20 text-white/20">
-            Нет активных заказов
+          <div className="text-center py-20 text-zinc-500">
+            {presentation.emptyTitle}
           </div>
         )}
         

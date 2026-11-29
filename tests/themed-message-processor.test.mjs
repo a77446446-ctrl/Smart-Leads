@@ -7,13 +7,14 @@ import * as dates from '../src/lib/lead-date.ts';
 import * as sourceLinks from '../src/lib/lead-source-link.ts';
 import * as engagement from '../src/lib/lead-engagement.ts';
 import * as display from '../src/lib/lead-display.ts';
+import * as titles from '../src/lib/lead-title.ts';
 
 const rules = [
   { id: 'sport', slug: 'sport', name: 'Спорт', active: true, plusKeywords: 'футбол, турнир', minusKeywords: 'ставки', leadPrice: 100 },
   { id: 'auto', slug: 'auto', name: 'Авто', active: true, plusKeywords: 'автомобиль', minusKeywords: '', leadPrice: 200 },
 ];
-async function harness({ theme = 'news', categories = rules, aiFails = false, settingFails = false, writeFails = false, race = false, photoFails = false, videoFails = false, seen = false, analyzer } = {}) {
-  const saved = [];
+async function harness({ theme = 'news', categories = rules, aiFails = false, settingFails = false, writeFails = false, race = false, photoFails = false, videoFails = false, seen = false, analyzer, existing = [] } = {}) {
+  const saved = [...existing];
   const attachments = [];
   const videoAttachments = [];
   const discarded = [];
@@ -29,7 +30,11 @@ async function harness({ theme = 'news', categories = rules, aiFails = false, se
     parserSeenMessage: { findUnique: async () => seen ? { fingerprint: 'seen' } : null },
     setting: { findUnique: async () => { if (settingFails) throw new Error('Ошибка настроек'); return theme === null ? null : { value: theme }; } },
     category: { findMany: async () => categories.filter(c => c.active), upsert: async () => categories.find(c => c.slug === 'other') ?? ({ id: 'other', slug: 'other', leadPrice: 50 }) },
-    lead: { findFirst: async ({ where }) => saved.find(row => where.OR.some(condition => Object.entries(condition).every(([key, value]) => row[key] === value))) ?? null, create: insert, update: async ({ where, data }) => { const row = saved.find(item => item.id === where.id); Object.assign(row, data); return row; } },
+    lead: { findFirst: async ({ where }) => {
+      const row = saved.find(row => row.accessMode === where.accessMode && (!where.publicationTheme || row.publicationTheme === where.publicationTheme)
+        && where.OR.some(condition => Object.entries(condition).every(([key, value]) => row[key] === value)));
+      return row ? { ...row, category: categories.find(rule => rule.id === row.categoryId) ?? {} } : null;
+    }, create: insert, update: async ({ where, data }) => { const row = saved.find(item => item.id === where.id); Object.assign(row, data); return row; } },
   };
   const processor = loadTs('src/services/themed-message-processor.ts', {
     '@/lib/lead-engagement': engagement,
@@ -41,6 +46,7 @@ async function harness({ theme = 'news', categories = rules, aiFails = false, se
     '@/lib/parser-message-policy': loadTs('src/lib/parser-message-policy.ts', {}),
     '@/lib/lead-identity': identity,
     '@/lib/redact-contact': contacts,
+    '@/lib/lead-title': titles,
     '@/lib/lead-date': dates,
     '@/lib/lead-source-link': sourceLinks,
     '@/lib/publication-policy': loadTs('src/lib/publication-policy.ts', {}),
@@ -91,6 +97,27 @@ test('активный ИИ назначает категорию без клю�
   assert.equal(await h.run('Реклама дилера', false, 'target'), false);
   assert.equal(await h.run('Реклама дилера', true, 'all'), true);
   assert.deepEqual(h.saved.map(row => row.categoryId), ['auto', 'auto']);
+});
+
+test('целевой повторный разбор создаёт тематическую новость с медиа и счётчиками рядом со старым контактным лидом', async () => {
+  const text = 'Источник\nИсточник\nСегодня футбольный турнир\nКонтакты (ссылки): https://max.ru/channel';
+  const h = await harness({
+    categories: rules.map(rule => ({ ...rule, capturePhotos: true })),
+    existing: [{ id: 'legacy', rawText: text, sourceChat: 'https://max.ru/source', accessMode: 'CONTACT' }],
+  });
+  const message = { text, engagement: { body: text, views: '1,2K', time: '12:30', reactions: [{ count: '5', emoji: '👍' }] } };
+  assert.equal(await h.run(message, false, '1', [{ key: 'photo', mimeType: 'image/jpeg' }]), true);
+  assert.equal(h.saved[0].accessMode, 'CONTACT');
+  assert.equal(h.saved[1].accessMode, 'PUBLIC');
+  assert.equal(h.saved[1].title, 'Сегодня футбольный турнир');
+  assert.equal(h.saved[1].sourceEngagement.body, 'Сегодня футбольный турнир');
+  assert.equal(h.saved[1].sourceEngagement.views, '1,2K');
+  assert.equal(h.saved[1].sourceEngagement.reactions[0].emoji, '👍');
+  assert.equal(h.attachments[0].id, h.saved[1].id);
+  assert.equal(await h.run({ text, engagement: { body: text } }), false);
+  assert.equal(h.saved[1].sourceEngagement.views, '1,2K');
+  assert.equal(h.saved[1].sourceEngagement.reactions[0].emoji, '👍');
+  assert.equal(h.saved.length, 2);
 });
 
 test('всё сохраняет несовпавший текст в Другое и переживает ошибку анализа', async () => {

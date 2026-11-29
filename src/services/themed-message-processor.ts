@@ -8,7 +8,8 @@ import { APPLICATION_THEME_SETTING_KEY, isApplicationThemeId } from '@/lib/appli
 import { classifyLeadCategory } from '@/lib/lead-category';
 import { buildParserMessageFingerprint, isTechnicalParserMessage } from '@/lib/parser-message-policy';
 import { buildLeadContentFingerprint, DuplicateLeadError, isUniqueConstraintError } from '@/lib/lead-identity';
-import { hasActionableLeadContact } from '@/lib/redact-contact';
+import { hasActionableLeadContact, removeNewsContacts } from '@/lib/redact-contact';
+import { buildLeadTitle } from '@/lib/lead-title';
 import { hasOnlyExpiredLeadDates } from '@/lib/lead-date';
 import { removeSourceChatLinks } from '@/lib/lead-source-link';
 import { themeHasPublications } from '@/lib/publication-policy';
@@ -43,27 +44,47 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
         log(logs, `[${_chatTitle}] Видео MAX: найдено ${report.found}; сохранено ${report.saved}; ошибок ${report.errors}`, report.errors ? 'error' : 'info');
       }
       const original = message.text.replace(/\u0000/g, '').trim();
-      const engagement = normalizeEngagement(message.engagement, parseAll);
+      const engagement = normalizeEngagement(message.engagement, true);
       const publishedAt = engagement?.publishedAt ? new Date(engagement.publishedAt) : undefined;
       const body = engagement?.body || cleanLeadText(original);
+      const newsText = theme === 'news' ? removeNewsContacts(body, _chatTitle) : null;
+      const displayedEngagement = engagement && newsText ? { ...engagement, body: newsText } : engagement;
       if (isTechnicalParserMessage(original)) return false;
       // В режиме «Всё» одинаковые тексты разных публикаций остаются отдельными постами.
       const sourcePublication = parseAll && publishedAt;
-      const fingerprint = buildParserMessageFingerprint(chatUrl, message.id, sourcePublication ? publishedAt.toISOString() + '\n' + body : original);
+      const sourceIdentity = sourcePublication ? publishedAt.toISOString() + '\n' + body : original;
+      const previousFingerprint = buildParserMessageFingerprint(chatUrl, message.id, sourceIdentity);
+      const fingerprint = publicAccess ? buildParserMessageFingerprint(chatUrl + '\nпубликация:' + theme, message.id, sourceIdentity) : previousFingerprint;
       const legacyContentFingerprint = buildLeadContentFingerprint({ rawText: original });
-      const contentFingerprint = sourcePublication ? fingerprint : legacyContentFingerprint;
-      if (publicAccess && await prisma.parserSeenMessage.findUnique({ where: { fingerprint } })) return false;
-      const existing = await prisma.lead.findFirst({ where: { OR: [{ fingerprint }, { contentFingerprint }, ...(sourcePublication ? [{ contentFingerprint: legacyContentFingerprint, sourceChat: chatUrl }] : [{ rawText: original, sourceChat: chatUrl }])] }, select: { id: true, categoryId: true, sourceChat: true, expiresAt: true } });
+      const contentFingerprint = publicAccess || sourcePublication ? fingerprint : legacyContentFingerprint;
+      if (publicAccess && (await prisma.parserSeenMessage.findUnique({ where: { fingerprint } })
+        || await prisma.parserSeenMessage.findUnique({ where: { fingerprint: previousFingerprint } }))) return false;
+      const existing = await prisma.lead.findFirst({
+        where: {
+          ...(publicAccess ? { accessMode: 'PUBLIC', publicationTheme: theme } : { accessMode: 'CONTACT' }),
+          OR: [{ fingerprint }, { contentFingerprint }, ...(publicAccess ? [{ fingerprint: previousFingerprint }] : []),
+            ...(sourcePublication ? [{ contentFingerprint: legacyContentFingerprint, sourceChat: chatUrl }] : [{ rawText: original, sourceChat: chatUrl }])],
+        },
+        select: { id: true, sourceChat: true, expiresAt: true, sourceEngagement: true,
+          category: { select: { capturePhotos: true, captureVideos: true } } },
+      });
       if (existing) {
-        if (existing.sourceChat === chatUrl && (!existing.expiresAt || existing.expiresAt.getTime() > Date.now()) && engagement) {
-          await prisma.lead.update({ where: { id: existing.id }, data: { sourceEngagement: engagement, ...(publishedAt ? { publishedAt } : {}), ...(sourcePublication ? { fingerprint, contentFingerprint } : {}) } });
+        if (existing.sourceChat !== chatUrl || (existing.expiresAt && existing.expiresAt.getTime() <= Date.now())) return false;
+        if (displayedEngagement) {
+          const savedEngagement = normalizeEngagement(existing.sourceEngagement, true);
+          const sourceEngagement = { ...savedEngagement, ...displayedEngagement };
+          // При следующей загрузке MAX отдельная реакция может временно остаться без иконки.
+          if (!displayedEngagement.reactions.some(reaction => reaction.emoji || reaction.image) && savedEngagement?.reactions.length) {
+            sourceEngagement.reactions = savedEngagement.reactions;
+          }
+          await prisma.lead.update({ where: { id: existing.id }, data: { sourceEngagement, ...(publishedAt ? { publishedAt } : {}), ...(sourcePublication ? { fingerprint, contentFingerprint } : {}) } });
         }
-        if (existing.sourceChat === chatUrl && (!existing.expiresAt || existing.expiresAt.getTime() > Date.now()) && categories.some(category => category.id === existing.categoryId && category.capturePhotos)) {
+        if (existing.category.capturePhotos) {
           if (message.photoError) log(logs, message.photoError, 'error');
           try { await attachLeadPhotos(existing.id, message); }
           catch { log(logs, 'Не удалось дополнить существующее сообщение фотографиями', 'error'); }
         }
-        if (existing.sourceChat === chatUrl && (!existing.expiresAt || existing.expiresAt.getTime() > Date.now()) && categories.some(category => category.id === existing.categoryId && category.captureVideos)) {
+        if (existing.category.captureVideos) {
           if (message.videoError) log(logs, message.videoError, 'error');
           try { await attachLeadVideos(existing.id, message); }
           catch { log(logs, 'Не удалось дополнить существующее сообщение видео', 'error'); }
@@ -98,9 +119,9 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
         category = await prisma.category.upsert({ where: { slug: 'other' }, update: {}, create: { name: 'Другое', slug: 'other', leadPrice: publicAccess ? 0 : 50 } });
       }
       const data: Prisma.LeadUncheckedCreateInput = {
-        title: original.split(/\r?\n/).find(line => line.trim())!.trim().slice(0, 200),
+        title: newsText !== null ? (newsText ? buildLeadTitle(newsText) : 'Новость') : original.split(/\r?\n/).find(line => line.trim())!.trim().slice(0, 200),
         rawText: original, city: String(metadata?.city || 'Не указан').slice(0, 100),
-        ...(engagement ? { sourceEngagement: engagement } : {}),
+        ...(displayedEngagement ? { sourceEngagement: displayedEngagement } : {}),
         ...(publishedAt ? { publishedAt } : {}),
         categoryId: category.id, sourceChat: chatUrl, fingerprint, contentFingerprint,
         allowContactless: publicAccess || parseAll, publicationTheme: theme,

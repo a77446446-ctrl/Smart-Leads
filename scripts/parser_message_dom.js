@@ -1,10 +1,10 @@
 // Читаем только DOM одного сообщения. Анимации реакций MAX представлены canvas.
-async (messages) => {
+async ({ messages, budgetMs }) => {
   const norm = value => String(value || '').replace(/\s+/g, ' ').trim();
   let iconBytes = 0;
   const images = new Set();
   const results = new Array(messages.length).fill(null);
-  const deadline = Date.now() + 20000;
+  const deadline = Date.now() + Math.min(8000, budgetMs);
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     const wrappers = Array.from(document.querySelectorAll('.messageWrapper'));
@@ -14,13 +14,14 @@ async (messages) => {
       const text = body && norm(body.innerText || body.textContent);
       return text && (norm(node.innerText) === original || original.includes(text));
     });
-    const indexed = matches.filter(node => message.domIndex != null && node.closest('[data-index]')?.getAttribute('data-index') === message.domIndex);
+    const indexed = (original === 'Медиапубликация' ? wrappers.filter(node => node.querySelector('.bubbleContent > .media')) : matches)
+      .filter(node => message.domIndex != null && node.closest('[data-index]')?.getAttribute('data-index') === message.domIndex);
     const matched = indexed.length === 1 ? indexed : matches;
     if (matched.length !== 1) continue;
     const root = matched[0];
     const body = root.querySelector('.bubbleContent > .text');
     const icon = button => {
-      const emoji = button.querySelector('img[alt]')?.getAttribute('alt');
+      const emoji = button.querySelector('img[alt]')?.getAttribute('alt') ?? button.querySelector('.animoji')?.getAttribute('aria-label');
       if (emoji && emoji.length <= 32 && /\p{Extended_Pictographic}/u.test(emoji)) return { emoji };
       const canvas = button.querySelector('canvas');
       try {
@@ -55,13 +56,16 @@ async (messages) => {
       }
     }
     const meta = root.querySelector('.bubbleContent > .meta');
-    const time = norm(meta?.textContent).match(/(?:^|\s)([0-2]?\d:[0-5]\d)(?:\s|$)/)?.[1];
+    const time = norm(meta?.querySelector('time, .time')?.textContent || meta?.textContent).match(/(?:^|[^\d])((?:[01]?\d|2[0-3]):[0-5]\d)(?!\d)/)?.[1];
     const comments = Array.from(root.querySelectorAll('.inlineKeyboard button')).map(button =>
       (button.getAttribute('aria-label') || button.textContent).match(/Комментарии\s*\(([\d\s]+)\)/i)?.[1]).find(Boolean);
     const links = message.text.includes('\n\nКонтакты (ссылки): ')
       ? '\n\nКонтакты (ссылки): ' + message.text.split('\n\nКонтакты (ссылки): ').slice(1).join('\n\nКонтакты (ссылки): ') : '';
-    results[index] = { body: (body.innerText || body.textContent).trim() + links, reactions,
-      views: norm(meta?.querySelector('.views')?.textContent), time, comments };
+    const views = meta?.querySelector('.views, [aria-label*="просмотр" i], [title*="просмотр" i]');
+    const viewCount = norm(views?.textContent || views?.getAttribute('aria-label') || views?.getAttribute('title'))
+      .match(/\d[\d\s]*(?:[.,]\d{1,2})?\s*[KКMМ]?/iu)?.[0].trim();
+    results[index] = { body: body ? (body.innerText || body.textContent).trim() + links : original, reactions,
+      views: viewCount, ...(time ? { time } : {}), comments };
   }
   return results;
 }
