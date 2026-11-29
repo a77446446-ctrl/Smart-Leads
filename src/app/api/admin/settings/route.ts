@@ -1,7 +1,7 @@
 import { adminGuard } from '@/lib/auth/admin-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { isSecretSettingKey, SECRET_MASK } from '@/lib/security/secret-mask';
+import { isSecretSettingKey, POSITION_API_SETTING_KEY, SECRET_MASK } from '@/lib/security/secret-mask';
 import { isInstanceSettingKey } from '@/lib/instance-config';
 import { APPLICATION_THEME_SETTING_KEY } from '@/lib/application-theme';
 
@@ -19,7 +19,7 @@ export async function GET(request?: NextRequest) {
       return NextResponse.json(runtimeSettings, { headers: { 'Cache-Control': 'no-store' } });
     }
     const [settings, activeTargetChats] = await Promise.all([
-      prisma.setting.findMany(),
+      prisma.setting.findMany({ where: { key: { not: POSITION_API_SETTING_KEY } } }),
       prisma.targetChat.findMany({
       where: { active: true, status: 'ACTIVE' },
       select: { url: true, parseAll: true },
@@ -49,6 +49,9 @@ export async function POST(req: NextRequest) {
     const value = String(body.value ?? '');
     if (!/^[a-z0-9_]{1,100}$/.test(key) || key === APPLICATION_THEME_SETTING_KEY || isInstanceSettingKey(key) || value.length > 100_000) {
       return NextResponse.json({ error: 'Некорректная настройка' }, { status: 400 });
+    }
+    if (key === POSITION_API_SETTING_KEY) {
+      return NextResponse.json({ error: 'Используйте отдельный раздел PositionAPI' }, { status: 400 });
     }
     if (isSecretSettingKey(key) && value === SECRET_MASK) {
       const existing = await prisma.setting.findUnique({ where: { key } });

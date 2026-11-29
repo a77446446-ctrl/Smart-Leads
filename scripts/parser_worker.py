@@ -270,6 +270,7 @@ def classify_exception(error, has_proxy):
 def run_parser(session_id, chat_url):
     begin()
     requested_chat_url = chat_url
+    use_themed_parser = os.environ.get("PARSER_MODE") == "themed"
     target, storage, meta = load_session(session_id)
     proxy_url = os.environ.get("PARSER_PROXY_URL") or meta.get("proxy") or "direct"
     relay = None
@@ -317,7 +318,7 @@ def run_parser(session_id, chat_url):
                 timezone_id="Europe/Moscow",
             )
             page = context.new_page()
-            photos = MessagePhotos(page)
+            photos = MessagePhotos(page) if use_themed_parser else None
 
             # Загружаем SPA сразу с маршрутом чата: MAX читает hash при старте приложения.
             stage = "открытие целевого чата MAX"
@@ -334,15 +335,21 @@ def run_parser(session_id, chat_url):
                 return result(chat_url, "AUTH_REQUIRED", error="Сессия MAX требует повторного входа")
 
             page.wait_for_timeout(random.SystemRandom().randint(600, 1400))
-            title = extract_title(page)
             report_stage("чтение последних сообщений")
-            messages = latest_messages(page, extract_messages)
+            if use_themed_parser:
+                title = extract_title(page)
+                messages = latest_messages(page, extract_messages)
+            else:
+                human_scroll(page)
+                title = extract_title(page)
+                messages = extract_messages(page)
             save_session(target, context, {**meta, "proxy": None, "formatVersion": 2})
             checkpoint(result(requested_chat_url, "OK", title=title, messages=messages))
-            report_stage("обработка фотографий")
-            photos.enrich(messages)
-            report_stage("обработка реакций")
-            enrich_engagement(page, messages)
+            if photos is not None:
+                report_stage("обработка фотографий")
+                photos.enrich(messages)
+                report_stage("обработка реакций")
+                enrich_engagement(page, messages)
 
             empty_error = None
             if not messages:

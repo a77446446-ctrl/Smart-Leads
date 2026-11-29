@@ -5,10 +5,13 @@ import { loadTs } from './helpers/load-ts.mjs';
 const json = (body, init) => Response.json(body, init);
 
 test('сохранённые настройки и чат загружаются из базы после нового запроса', async () => {
-  const rows = new Map();
+  const secrets = loadTs('src/lib/security/secret-mask.ts', {});
+  const rows = new Map([[secrets.POSITION_API_SETTING_KEY, 'шифротекст']]);
   const prisma = {
     setting: {
-      findMany: async () => [...rows].map(([key, value]) => ({ id: key, key, value })),
+      findMany: async ({ where }) => [...rows]
+        .filter(([key]) => key !== where.key.not)
+        .map(([key, value]) => ({ id: key, key, value })),
       findUnique: async ({ where }) => rows.has(where.key) ? { key: where.key, value: rows.get(where.key) } : null,
       upsert: async ({ where, create, update }) => {
         const value = rows.has(where.key) ? update.value : create.value;
@@ -22,7 +25,7 @@ test('сохранённые настройки и чат загружаются
     'next/server': { NextResponse: { json } },
     '@/lib/auth/admin-guard': { adminGuard: async () => null },
     '@/lib/prisma': { prisma },
-    '@/lib/security/secret-mask': { isSecretSettingKey: () => false, SECRET_MASK: '••••' },
+    '@/lib/security/secret-mask': secrets,
     '@/lib/instance-config': { isInstanceSettingKey: () => false },
     '@/lib/application-theme': loadTs('src/lib/application-theme.ts', {}),
   });
@@ -36,6 +39,13 @@ test('сохранённые настройки и чат загружаются
   const response = await route.GET();
   assert.equal(response.headers.get('cache-control'), 'no-store');
   const loaded = Object.fromEntries((await response.json()).map(row => [row.key, row.value]));
+  assert.equal(loaded[secrets.POSITION_API_SETTING_KEY], undefined);
+  const blocked = await route.POST(new Request('https://app.example/api/admin/settings', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: secrets.POSITION_API_SETTING_KEY, value: 'подмена' }),
+  }));
+  assert.equal(blocked.status, 400);
+  assert.equal(rows.get(secrets.POSITION_API_SETTING_KEY), 'шифротекст');
   assert.deepEqual(JSON.parse(loaded.maks_parsing_chats), chat);
   assert.equal(loaded.maks_parser_auto, 'true');
   assert.equal(loaded.maks_parser_interval, '300');

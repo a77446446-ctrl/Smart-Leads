@@ -1,0 +1,172 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+const endpoint = '/api/admin/settings/position-api';
+const inputClass = 'min-w-0 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder:text-zinc-500';
+const buttonClass = 'min-h-9 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50';
+
+interface SettingsResponse {
+  configured: boolean;
+  model: string | null;
+  models: string[];
+  error?: string;
+}
+
+type Action = 'connect' | 'save-model' | 'test-model';
+
+async function readResponse<T>(response: Response): Promise<T> {
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw new Error(data?.error || 'Не удалось выполнить запрос.');
+  }
+  return data as T;
+}
+
+export function PositionApiSettings() {
+  const [settings, setSettings] = useState<SettingsResponse | null>(null);
+  const [apiKey, setApiKey] = useState('');
+  const [model, setModel] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [action, setAction] = useState<Action | null>(null);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(endpoint, { cache: 'no-store', signal: controller.signal })
+      .then(readResponse<SettingsResponse>)
+      .then((data) => {
+        setSettings(data);
+        setModel(data.models.includes(data.model ?? '') ? data.model ?? '' : '');
+        setError(data.error ?? '');
+      })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(failure instanceof Error ? failure.message : 'Не удалось загрузить настройки.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, []);
+
+  async function submit(nextAction: Action) {
+    setAction(nextAction);
+    setError('');
+    setStatus('');
+
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextAction === 'connect'
+          ? { action: nextAction, apiKey }
+          : { action: nextAction, model }),
+      });
+
+      if (nextAction === 'test-model') {
+        await readResponse<{ success: true }>(response);
+        setStatus('Модель ответила на тестовый запрос.');
+        return;
+      }
+
+      const data = await readResponse<SettingsResponse>(response);
+      setSettings(data);
+      setModel(data.model ?? '');
+      if (nextAction === 'connect') {
+        setApiKey('');
+        setStatus(data.models.length
+          ? 'Ключ проверен и сохранён.'
+          : 'Ключ сохранён. PositionAPI пока не предоставил доступных моделей.');
+      } else {
+        setStatus('Модель сохранена.');
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Не удалось выполнить запрос.');
+    } finally {
+      setAction(null);
+    }
+  }
+
+  const disabled = loading || action !== null;
+  const hasModels = Boolean(settings?.models.length);
+
+  return (
+    <section className="space-y-3 border-t border-zinc-700 pt-4" aria-labelledby="position-api-title">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="position-api-title" className="text-[10px] font-bold uppercase tracking-widest text-white">
+          PositionAPI
+        </h2>
+        {settings?.configured && <span className="text-xs text-zinc-400">Ключ сохранён</span>}
+      </div>
+
+      <label htmlFor="position-api-key" className="block text-xs text-zinc-300">API-ключ PositionAPI</label>
+      <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
+        <input
+          id="position-api-key"
+          type="password"
+          className={inputClass}
+          value={apiKey}
+          onChange={(event) => setApiKey(event.target.value)}
+          autoComplete="new-password"
+          spellCheck={false}
+          maxLength={512}
+          placeholder={settings?.configured ? 'Введите новый ключ для замены' : 'sk-…'}
+          disabled={disabled}
+        />
+        <button
+          type="button"
+          className={buttonClass}
+          disabled={disabled || !apiKey.trim()}
+          onClick={() => void submit('connect')}
+        >
+          {action === 'connect' ? 'Проверяем…' : 'Проверить и сохранить'}
+        </button>
+      </div>
+
+      {settings?.configured && (
+        <>
+          <label htmlFor="position-api-model" className="block text-xs text-zinc-300">Модель</label>
+          <select
+            id="position-api-model"
+            className={inputClass}
+            disabled={disabled || !hasModels}
+            value={model}
+            onChange={(event) => setModel(event.target.value)}
+          >
+            <option value="">{hasModels ? 'Выберите модель' : 'Список моделей недоступен'}</option>
+            {settings.models.map((id) => <option key={id} value={id}>{id}</option>)}
+          </select>
+          {settings.model && <p className="break-all text-xs text-zinc-300">Сохранённая модель: {settings.model}</p>}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={disabled || !model || model === settings.model}
+              onClick={() => void submit('save-model')}
+            >
+              {action === 'save-model' ? 'Сохраняем…' : 'Сохранить модель'}
+            </button>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={disabled || !model || model !== settings.model}
+              onClick={() => void submit('test-model')}
+            >
+              {action === 'test-model' ? 'Ждём ответ…' : 'Тест модели'}
+            </button>
+          </div>
+          <p className="text-xs text-zinc-300">
+            Остаток токенов: <a className="text-accent underline" href="https://positionapi.top/check" target="_blank" rel="noreferrer">проверить на PositionAPI</a>
+          </p>
+        </>
+      )}
+      {loading && <p className="text-xs text-zinc-300" role="status">Загружаем настройки PositionAPI…</p>}
+      {status && <p className="text-xs text-green-400" role="status">{status}</p>}
+      {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
+    </section>
+  );
+}

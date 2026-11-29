@@ -1,0 +1,134 @@
+import 'server-only';
+
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
+
+const POSITION_API_BASE = 'https://positionapi.top/v1';
+const CONFIG_VERSION = 'v1';
+
+export interface PositionApiConfig {
+  apiKey: string;
+  model: string | null;
+}
+
+export class PositionApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function isPositionApiKey(value: unknown): value is string {
+  return typeof value === 'string' && /^sk-[!-~]{1,509}$/.test(value);
+}
+
+export function isPositionApiModel(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(value);
+}
+
+function encryptionKey(): Buffer {
+  const secret = process.env.AUTH_SESSION_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error('Для хранения ключа PositionAPI требуется AUTH_SESSION_SECRET');
+  }
+
+  return createHmac('sha256', secret).update('position-api-config-v1').digest();
+}
+
+export function encryptPositionApiConfig(config: PositionApiConfig): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(config), 'utf8'), cipher.final()]);
+
+  return [CONFIG_VERSION, iv, cipher.getAuthTag(), encrypted]
+    .map((part) => typeof part === 'string' ? part : part.toString('base64url'))
+    .join('.');
+}
+
+export function decryptPositionApiConfig(value: string): PositionApiConfig {
+  const [version, iv, tag, encrypted, extra] = value.split('.');
+  if (version !== CONFIG_VERSION || !iv || !tag || !encrypted || extra !== undefined) {
+    throw new Error('Недопустимый формат настроек PositionAPI');
+  }
+
+  const decipher = createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(iv, 'base64url'), {
+    authTagLength: 16,
+  });
+  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
+  const plaintext = Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64url')), decipher.final()]);
+  const config = JSON.parse(plaintext.toString('utf8')) as PositionApiConfig | null;
+  if (!config || !isPositionApiKey(config.apiKey) || (config.model !== null && !isPositionApiModel(config.model))) {
+    throw new Error('Недопустимые настройки PositionAPI');
+  }
+
+  return config;
+}
+
+async function positionApiRequest(path: '/models' | '/chat/completions', apiKey: string, body?: object) {
+  let response: Response;
+  try {
+    response = await fetch(`${POSITION_API_BASE}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(body ? 30_000 : 10_000),
+    });
+  } catch {
+    throw new PositionApiError('Нет ответа от PositionAPI. Повторите чуть позже.', 502);
+  }
+
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    switch (response.status) {
+      case 401:
+        throw new PositionApiError('PositionAPI отклонил API-ключ.', 422);
+      case 402:
+        throw new PositionApiError('Недостаточно средств в PositionAPI.', 402);
+      case 403:
+        throw new PositionApiError('У ключа нет доступа. Проверьте ограничения в PositionAPI.', 422);
+      case 404:
+        throw new PositionApiError('Модель или метод недоступны в PositionAPI.', 422);
+      case 429:
+        throw new PositionApiError('PositionAPI ограничил частоту запросов. Повторите позже.', 429);
+      default:
+        throw new PositionApiError('PositionAPI не смог выполнить запрос.', 502);
+    }
+  }
+
+  try {
+    return await response.json() as unknown;
+  } catch {
+    throw new PositionApiError('PositionAPI вернул ответ в неожиданном формате.', 502);
+  }
+}
+
+export async function getPositionApiModels(apiKey: string): Promise<string[]> {
+  const payload = await positionApiRequest('/models', apiKey) as { data?: { id?: unknown }[] } | null;
+  if (!Array.isArray(payload?.data)) {
+    throw new PositionApiError('PositionAPI не вернул список моделей.', 502);
+  }
+
+  return [...new Set(payload.data.map((item) => item?.id).filter(isPositionApiModel))].sort();
+}
+
+export async function testPositionApiModel(apiKey: string, model: string): Promise<void> {
+  const payload = await positionApiRequest('/chat/completions', apiKey, {
+    model,
+    messages: [{ role: 'user', content: 'Ответь одним словом: OK.' }],
+    max_tokens: 128,
+  }) as { choices?: { message?: { content?: unknown } }[] } | null;
+
+  if (!Array.isArray(payload?.choices) || !payload.choices.some((choice) => {
+    const content = choice?.message?.content;
+    return typeof content === 'string' && content.trim().length > 0;
+  })) {
+    throw new PositionApiError('Модель не вернула текстовый ответ.', 502);
+  }
+}

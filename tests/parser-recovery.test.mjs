@@ -16,7 +16,7 @@ const url = 'https://web.max.ru/test';
 const snapshot = { status: 'OK', source_chat: url, title: 'Тест', messages: [{ text: 'Полученное сообщение' }] };
 const line = value => JSON.stringify(value) + '\n';
 
-function workerContext(emit) {
+function workerContext(emit, useThemedParser = true) {
   const child = new EventEmitter();
   child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
   child.stdout.setEncoding = child.stderr.setEncoding = () => {};
@@ -24,7 +24,7 @@ function workerContext(emit) {
   const context = vm.createContext({
     Buffer, setTimeout, clearTimeout, process, path,
     ParserWorkerProgress: progressModule.ParserWorkerProgress,
-    photoCaptureEnvironment: async () => ({}),
+    photoCaptureEnvironment: async () => ({ PARSER_CAPTURE_PHOTOS: '1' }),
     positiveIntEnv: () => 20,
     parserPythonExecutable: () => 'python',
     parserPythonSpawnError: error => error.message,
@@ -33,13 +33,15 @@ function workerContext(emit) {
     stopParserWorker: () => { stopped = true; },
     spawn: (_binary, _args, options) => {
       assert.equal(options.env.PARSER_WORKER_TIMEOUT_MS, '20');
+      assert.equal(options.env.PARSER_MODE, useThemedParser ? 'themed' : 'reference');
+      if (useThemedParser) assert.equal(options.env.PARSER_CAPTURE_PHOTOS, '1');
       queueMicrotask(() => emit(child));
       return child;
     },
   });
   const body = parser.slice(parser.indexOf('async function runPlaywrightParse'), parser.indexOf('async function saveChats'));
   vm.runInContext(compile(body), context);
-  return { run: () => context.runPlaywrightParse(url, { sessionFile: 'test.json', proxyUrl: 'direct' }), stopped: () => stopped };
+  return { run: () => context.runPlaywrightParse(url, { sessionFile: 'test.json', proxyUrl: 'direct' }, useThemedParser), stopped: () => stopped };
 }
 
 test('тайм-аут медиа сохраняет прочитанный текст и не превращает его в ошибку аккаунта', async () => {
@@ -85,6 +87,14 @@ test('нормальное завершение сохраняет обогащ�
   assert.equal(result.error, undefined);
 });
 
+test('режим MAKS Lead Hub запускает worker с эталонным сбором', async () => {
+  const worker = workerContext(child => {
+    child.stdout.emit('data', line(snapshot));
+    child.emit('close', 0);
+  }, false);
+  assert.equal((await worker.run()).messages[0].text, snapshot.messages[0].text);
+});
+
 test('чужой чат, пустой и повреждённый результат не используются для восстановления', () => {
   for (const result of [{ ...snapshot, source_chat: url + '/other' }, { ...snapshot, messages: [] },
     { ...snapshot, status: 'AUTH_REQUIRED' }, { ...snapshot, messages: [{}] }]) {
@@ -108,13 +118,17 @@ test('после восстановления текста очередь про
   const results = [], processed = [], saved = [], journals = [];
   const account = { id: 'test', name: 'Тест', sessionFile: 'test.json' };
   const context = vm.createContext({
-    console, Date, setTimeout: callback => { queueMicrotask(callback); },
+    console, Date, process: { env: {} }, setTimeout: callback => { queueMicrotask(callback); },
     cleanupExpiredLeads: async () => {}, loadAccounts: async () => [account],
     mergeTargetChats: () => chats, positiveIntEnv: () => 100, MAX_CHATS_CONFIG: 1000,
     normalizeMaxChatUrl: value => value, refreshParserLease: async () => true,
-    runPlaywrightParse: async chatUrl => { processed.push(chatUrl); return { ...snapshot, error: processed.length === 1 ? 'Текст сохранён; медиа прерваны' : undefined }; },
+    runPlaywrightParse: async (chatUrl, _account, useThemedParser) => {
+      assert.equal(useThemedParser, false);
+      processed.push(chatUrl);
+      return { ...snapshot, error: processed.length === 1 ? 'Текст сохранён; медиа прерваны' : undefined };
+    },
     persistParserSessionFile: async () => {}, recordAccountResult: async (_account, result) => results.push(result.status),
-    selectMessageProcessor: async () => async () => true, processMessage: () => {},
+    selectMessageProcessor: async () => { assert.fail('Подключился тематический обработчик'); }, processMessage: async () => true,
     safeParserError: String, failedWorker: () => { throw new Error('Непредвиденная ошибка worker'); },
     pushLog: (logs, msg) => logs.push({ msg }), saveChats: async rows => saved.push(JSON.parse(JSON.stringify(rows))),
     saveParserProgress: async logs => journals.push(JSON.parse(JSON.stringify(logs))),

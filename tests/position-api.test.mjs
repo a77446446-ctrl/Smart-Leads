@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { loadTs } from './helpers/load-ts.mjs';
+
+test('администратор подключает PositionAPI, сохраняет модель и проверяет её после чтения из базы', async t => {
+  const oldSecret = process.env.AUTH_SESSION_SECRET;
+  process.env.AUTH_SESSION_SECRET = 'position-api-test-session-secret-123456';
+  t.after(() => {
+    if (oldSecret === undefined) delete process.env.AUTH_SESSION_SECRET;
+    else process.env.AUTH_SESSION_SECRET = oldSecret;
+  });
+
+  const provider = loadTs('src/lib/position-api.ts', { 'server-only': {} });
+  const secrets = loadTs('src/lib/security/secret-mask.ts', {});
+  const settings = new Map();
+  const apiKey = 'sk-test-position-api';
+  const model = 'deepseek/deepseek-chat';
+  let testRequests = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.headers.Authorization, `Bearer ${apiKey}`);
+    assert.equal(options.redirect, 'error');
+    if (url === 'https://positionapi.top/v1/models') {
+      assert.equal(options.method, 'GET');
+      return Response.json({ data: [{ id: model }, { id: model }, { id: 'недопустимое имя' }] });
+    }
+    assert.equal(url, 'https://positionapi.top/v1/chat/completions');
+    assert.equal(JSON.parse(options.body).model, model);
+    testRequests += 1;
+    return Response.json({ choices: [{ message: { content: 'OK' } }] });
+  });
+
+  const prisma = { setting: {
+    findUnique: async ({ where }) => settings.get(where.key),
+    upsert: async ({ where, create, update }) => settings.set(where.key, settings.has(where.key) ? update : create),
+    updateMany: async ({ where, data }) => {
+      if (settings.get(where.key)?.value !== where.value) return { count: 0 };
+      settings.set(where.key, data);
+      return { count: 1 };
+    },
+  } };
+  const origin = 'https://app.example';
+  let denied = false;
+  const route = loadTs('src/app/api/admin/settings/position-api/route.ts', {
+    'next/server': { NextResponse: { json: Response.json } },
+    '@/lib/auth/admin-guard': { adminGuard: async () => denied ? new Response(null, { status: 403 }) : null },
+    '@/lib/bounded-json': loadTs('src/lib/bounded-json.ts', {}),
+    '@/lib/position-api': provider,
+    '@/lib/prisma': { prisma },
+    '@/lib/same-app-origin': loadTs('src/lib/same-app-origin.ts', { '@/lib/app-origin': { getAppOrigin: () => origin } }),
+    '@/lib/security/secret-mask': secrets,
+  });
+  const post = (body, requestOrigin = origin) => route.POST(new Request(`${origin}/api/admin/settings/position-api`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: requestOrigin }, body: JSON.stringify(body),
+  }));
+
+  assert.deepEqual(await (await route.GET()).json(), { configured: false, model: null, models: [] });
+  denied = true;
+  assert.equal((await route.GET()).status, 403);
+  assert.equal((await post({ action: 'connect', apiKey })).status, 403);
+  denied = false;
+  assert.equal((await post({ action: 'connect', apiKey }, 'https://other.example')).status, 403);
+  assert.equal((await post({ action: 'connect', apiKey: 'x'.repeat(4096) })).status, 400);
+  assert.equal(settings.size, 0);
+
+  const connection = await post({ action: 'connect', apiKey });
+  assert.equal(connection.status, 200);
+  assert.deepEqual(await connection.json(), { configured: true, model: null, models: [model] });
+  assert.equal((await post({ action: 'test-model', model })).status, 409);
+  assert.equal((await post({ action: 'save-model', model: 'несуществующая' })).status, 400);
+  assert.equal((await post({ action: 'save-model', model: 'different-model' })).status, 422);
+  assert.equal((await post({ action: 'save-model', model })).status, 200);
+
+  const stored = settings.get(secrets.POSITION_API_SETTING_KEY).value;
+  assert.equal(stored.includes(apiKey), false);
+  assert.deepEqual(provider.decryptPositionApiConfig(stored), { apiKey, model });
+  const config = await route.GET();
+  assert.equal(config.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await config.json(), { configured: true, model, models: [model] });
+  assert.deepEqual(await (await post({ action: 'test-model', model })).json(), { success: true });
+  assert.equal(testRequests, 1);
+});

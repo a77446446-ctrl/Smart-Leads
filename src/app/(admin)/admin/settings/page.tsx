@@ -37,6 +37,7 @@ import {
   Unlock
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { PositionApiSettings } from './PositionApiSettings';
 
 interface Setting {
   key: string;
@@ -1156,6 +1157,8 @@ export default function SettingsPage() {
                 )}
             </div>
             
+            <PositionApiSettings />
+
             <div className="pt-4 border-t border-zinc-700">
               <div className="flex items-center justify-between mb-3">
                 <label className="text-[8px] font-bold text-white uppercase tracking-[0.3em] ml-1">Монетизация (Платежи и баланс)</label>

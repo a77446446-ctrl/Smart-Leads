@@ -445,8 +445,8 @@ function failedWorker(chatUrl: string, status: WorkerStatus, error: unknown): Wo
   return { title: null, messages: [], source_chat: chatUrl, status, error: safeParserError(error) };
 }
 
-async function runPlaywrightParse(chatUrl: string, account: ParserAccount): Promise<WorkerResult> {
-  const photoEnvironment = await photoCaptureEnvironment();
+async function runPlaywrightParse(chatUrl: string, account: ParserAccount, useThemedParser: boolean): Promise<WorkerResult> {
+  const photoEnvironment = useThemedParser ? await photoCaptureEnvironment() : {};
   return new Promise((resolve) => {
     const scriptPath = path.join(process.cwd(), 'scripts', 'parser_worker.py');
     const sessionId = account.sessionFile.replace(/\.json$/i, '');
@@ -468,6 +468,7 @@ async function runPlaywrightParse(chatUrl: string, account: ParserAccount): Prom
         ...photoEnvironment,
         PYTHONIOENCODING: 'utf-8',
         PARSER_WORKER_TIMEOUT_MS: String(timeoutMs),
+        PARSER_MODE: useThemedParser ? 'themed' : 'reference',
         PARSER_PROXY_URL: account.proxyUrl || 'direct',
         PARSER_SESSIONS_DIR: process.env.PARSER_SESSIONS_DIR || path.join(process.cwd(), 'sessions'),
       },
@@ -543,6 +544,7 @@ async function saveChats(chats: ParserChat[]): Promise<void> {
 }
 
 async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
+  const useThemedParser = process.env.PARSER_MODE === 'themed';
   const logs: LogEntry[] = [];
   let leadsCount = 0;
   let failedChats = 0;
@@ -599,7 +601,7 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
         accountIndex %= accounts.length;
         const account = accounts[accountIndex];
         await refreshParserLease(leaseToken);
-        worker = await runPlaywrightParse(chatUrl, account);
+        worker = await runPlaywrightParse(chatUrl, account, useThemedParser);
         try {
           await persistParserSessionFile(account.id, account.sessionFile.replace(/\.json$/i, ''));
         } catch (error) {
@@ -641,7 +643,7 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
         }
 
       let chatLeads = 0;
-      const processReceivedMessage = await selectMessageProcessor(processMessage);
+      const processReceivedMessage = useThemedParser ? await selectMessageProcessor(processMessage) : processMessage;
       for (const message of worker.messages) {
         if (await processReceivedMessage(message, chatUrl, title, item.chat.parseAll, logs)) {
           leadsCount += 1;

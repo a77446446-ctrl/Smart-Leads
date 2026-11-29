@@ -3,6 +3,15 @@
 export function originalBeforeRecovery(file, source) {
   source = source.replace(/\r\n/g, '\n');
   const changes = file === 'worker' ? [
+    // Режим MAKS Lead Hub возвращает исходное чтение сообщений, сохраняя диагностику.
+    ['    use_themed_parser = os.environ.get("PARSER_MODE") == "themed"\n', ''],
+    ['            photos = MessagePhotos(page) if use_themed_parser else None', '            photos = MessagePhotos(page)'],
+    [
+      '            report_stage("чтение последних сообщений")\n            if use_themed_parser:\n                title = extract_title(page)\n                messages = latest_messages(page, extract_messages)\n            else:\n                human_scroll(page)\n                title = extract_title(page)\n                messages = extract_messages(page)',
+      '            title = extract_title(page)\n            report_stage("чтение последних сообщений")\n            messages = latest_messages(page, extract_messages)',
+    ],
+    ['            if photos is not None:\n                report_stage("обработка фотографий")\n                photos.enrich(messages)\n                report_stage("обработка реакций")\n                enrich_engagement(page, messages)',
+      '            report_stage("обработка фотографий")\n            photos.enrich(messages)\n            report_stage("обработка реакций")\n            enrich_engagement(page, messages)'],
     ["from parser_progress import begin, checkpoint, stage as report_stage\n", ''],
     ['    begin()\n', ''],
     ['    requested_chat_url = chat_url\n', ''],
@@ -14,6 +23,12 @@ export function originalBeforeRecovery(file, source) {
     ['        report_stage("закрытие браузера")\n', ''],
     ['    main()\n', '    main()'],
   ] : [
+    ['async function runPlaywrightParse(chatUrl: string, account: ParserAccount, useThemedParser: boolean)', 'async function runPlaywrightParse(chatUrl: string, account: ParserAccount)'],
+    ['  const photoEnvironment = useThemedParser ? await photoCaptureEnvironment() : {};', '  const photoEnvironment = await photoCaptureEnvironment();'],
+    ["        PARSER_MODE: useThemedParser ? 'themed' : 'reference',\n", ''],
+    ["  const useThemedParser = process.env.PARSER_MODE === 'themed';\n", ''],
+    ['        worker = await runPlaywrightParse(chatUrl, account, useThemedParser);', '        worker = await runPlaywrightParse(chatUrl, account);'],
+    ['      const processReceivedMessage = useThemedParser ? await selectMessageProcessor(processMessage) : processMessage;', '      const processReceivedMessage = await selectMessageProcessor(processMessage);'],
     ["import { saveParserChatResults, saveParserProgress } from './parser-chat-results';", "import { saveParserChatResults } from './parser-chat-results';"],
     ["import { ParserWorkerProgress, stopParserWorker } from './parser-worker-progress';\n", ''],
     ['    const progress = new ParserWorkerProgress<WorkerResult>(chatUrl);\n', ''],
