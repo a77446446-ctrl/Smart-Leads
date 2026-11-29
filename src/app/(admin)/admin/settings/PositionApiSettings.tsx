@@ -27,7 +27,7 @@ async function readResponse<T>(response: Response): Promise<T> {
   return data as T;
 }
 
-export function PositionApiSettings({ parserRunning }: { parserRunning: boolean }) {
+export function PositionApiSettings({ parserRunning, lastParserRun }: { parserRunning: boolean; lastParserRun: number }) {
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('');
@@ -36,6 +36,7 @@ export function PositionApiSettings({ parserRunning }: { parserRunning: boolean 
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const balanceRefreshPending = useRef(false);
+  const observedParserRun = useRef(lastParserRun);
   const configured = settings?.configured;
 
   useEffect(() => {
@@ -60,6 +61,8 @@ export function PositionApiSettings({ parserRunning }: { parserRunning: boolean 
   }, []);
 
   useEffect(() => {
+    if (lastParserRun > observedParserRun.current) balanceRefreshPending.current = true;
+    observedParserRun.current = lastParserRun;
     if (parserRunning) {
       balanceRefreshPending.current = true;
       return;
@@ -84,7 +87,7 @@ export function PositionApiSettings({ parserRunning }: { parserRunning: boolean 
       });
 
     return () => controller.abort();
-  }, [action, configured, loading, parserRunning]);
+  }, [action, configured, lastParserRun, loading, parserRunning]);
 
   async function submit(nextAction: Action) {
     setAction(nextAction);
@@ -104,8 +107,11 @@ export function PositionApiSettings({ parserRunning }: { parserRunning: boolean 
           });
 
       if (nextAction === 'test-model') {
-        await readResponse<{ success: true }>(response);
-        setStatus('Модель ответила на тестовый запрос.');
+        const { totalTokens } = await readResponse<{ success: true; totalTokens?: number | null }>(response);
+        balanceRefreshPending.current = true;
+        setStatus(typeof totalTokens === 'number'
+          ? `Модель ответила. Токенов в отчёте модели — ${formatTokens.format(totalTokens)}.`
+          : 'Модель ответила. Число токенов провайдер не передал.');
         return;
       }
 

@@ -9,12 +9,14 @@ import * as sourceLinks from '../src/lib/lead-source-link.ts';
 import * as messagePolicy from '../src/lib/parser-message-policy.ts';
 import * as content from '../src/lib/lead-content.ts';
 import * as moderation from '../src/lib/lead-moderation.ts';
+import * as locations from '../src/lib/lead-location.ts';
 
 const rules = [{ id: 'cleaning', slug: 'cleaning', name: 'Уборка', active: true, plusKeywords: 'уборщица, уборка', minusKeywords: 'обучение', leadPrice: 100 }];
 const aiSettings = loadTs('src/lib/ai-analysis-settings.ts', {});
 const completions = loadTs('src/lib/ai-chat-completion.ts', {});
 const secrets = loadTs('src/lib/security/secret-mask.ts', {});
 const position = loadTs('src/lib/position-api.ts', { 'server-only': {}, '@/lib/ai-chat-completion': completions });
+const themes = loadTs('src/lib/application-theme.ts', {});
 
 function harness({ categories = rules, aiFailure = false, processed = null, settings = {} } = {}) {
   const leads = [];
@@ -37,6 +39,7 @@ function harness({ categories = rules, aiFailure = false, processed = null, sett
     '@/lib/redact-contact': contacts, '@/lib/lead-content': content, '@/lib/lead-moderation': moderation,
     '@/lib/ai-analysis-settings': aiSettings, '@/lib/ai-chat-completion': completions,
     '@/lib/position-api': position, '@/lib/security/secret-mask': secrets,
+    '@/lib/application-theme': themes, '@/lib/lead-location': locations,
   });
   const api = loadTs('src/services/max-parser.ts', {
     './parser-chat-results': { saveParserChatResults: async () => {}, saveParserProgress: async () => {} },
@@ -185,4 +188,48 @@ test('ошибка выбранного провайдера завершает 
   assert.deepEqual(calls, Array(2).fill(aiSettings.DEEPSEEK_COMPLETIONS_URL));
   assert.deepEqual(app.leads.slice(1).map(lead => lead.categoryId), ['cleaning', 'cleaning']);
   assert.match(analyzer.summary(), /запросов 2, разобрано 0.*локальные правила/);
+});
+
+test('PositionAPI получает профессию в описании и сохраняет рубрику и город для обоих режимов', async t => {
+  const oldSecret = process.env.AUTH_SESSION_SECRET;
+  process.env.AUTH_SESSION_SECRET = 'parser-welding-test-session-secret-123456';
+  t.after(() => {
+    if (oldSecret === undefined) delete process.env.AUTH_SESSION_SECRET;
+    else process.env.AUTH_SESSION_SECRET = oldSecret;
+  });
+  const config = position.encryptPositionApiConfig({ apiKey: 'sk-test-welding', model: 'deepseek-v4-pro' });
+  const settings = { maks_ai_enabled: 'true', maks_ai_provider: 'position-api', application_theme: 'jobs', [secrets.POSITION_API_SETTING_KEY]: config };
+  const categories = [...rules, {
+    id: 'welding', slug: 'welding', name: 'Сварщики', active: true, plusKeywords: 'ручная дуговая сварка', leadPrice: 100,
+  }];
+  const text = 'Ночная смена на производстве\nНа объекте в Коврове нужны сварщики для сборки металлоконструкций.\nКонтакт +7 999 123-45-67';
+  const requests = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://positionapi.top/v1/chat/completions');
+    const { messages, model } = JSON.parse(options.body);
+    assert.equal(model, 'deepseek-v4-pro');
+    assert.match(messages[0].content, /Тематика ленты: Работа/);
+    assert.match(messages[0].content, /"id":"welding","name":"Сварщики"/);
+    const source = JSON.parse(messages[1].content).text;
+    assert.doesNotMatch(source.split('\n')[0], /свар/iu);
+    assert.match(source, /в Коврове нужны сварщики/);
+    assert.doesNotMatch(source, /999 123-45-67/);
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify({ category: 'welding', city: 'г. Ковров', isRelevant: true, isSpam: false, score: 90 }) } }],
+      usage: { total_tokens: 182 },
+    });
+  });
+  assert.equal(categoryRules.classifyLeadCategory(text, categories).matched, false);
+  for (const parseAll of [false, true]) {
+    const app = harness({ categories, settings });
+    const analyzer = await app.prepare();
+    assert.equal(await app.run(text, parseAll, 'first', analyzer), true);
+    assert.equal(app.leads[0].categoryId, 'welding');
+    assert.equal(app.leads[0].city, 'Ковров');
+    assert.equal(locations.leadLocationLabel(app.leads[0].rawText, app.leads[0].city), 'Ковров');
+    assert.match(analyzer.summary(), /запросов 1, разобрано 1, токенов модели по ответам: 182/);
+    const secondPass = await app.prepare();
+    assert.equal(await app.run(text, parseAll, 'first', secondPass), false);
+    assert.match(secondPass.summary(), /запросов 0.*Нет новых сообщений/);
+  }
+  assert.equal(requests.mock.callCount(), 2);
 });

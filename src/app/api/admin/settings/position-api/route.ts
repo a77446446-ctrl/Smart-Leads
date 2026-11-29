@@ -101,8 +101,8 @@ export async function POST(request: NextRequest) {
       if (!config.model || config.model !== body.model) {
         return json({ error: 'Сохраните выбранную модель перед проверкой.' }, 409);
       }
-      await testPositionApiModel(config.apiKey, config.model);
-      return json({ success: true });
+      const totalTokens = await testPositionApiModel(config.apiKey, config.model);
+      return json({ success: true, totalTokens });
     }
 
     if (!isPositionApiModel(body.model)) return json({ error: 'Выберите модель PositionAPI.' }, 400);

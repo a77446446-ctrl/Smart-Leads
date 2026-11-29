@@ -90,13 +90,14 @@ test('целевые отклоняют минус, отсутствие плю�
 
 test('активный ИИ назначает категорию без ключевого слова, а Всё сохраняет сообщение с низкой оценкой', async () => {
   const analyzer = { enabled: true, processLead: async text => ({
-    analyzedByAi: true, category: 'auto', categoryMatched: true, isSpam: false, score: text.includes('Реклама') ? 5 : 90,
+    analyzedByAi: true, category: 'auto', categoryMatched: true, city: 'Ковров', isSpam: false, score: text.includes('Реклама') ? 5 : 90,
   }) };
   const h = await harness({ analyzer });
-  assert.equal(await h.run('Обновили дорожное законодательство', false, 'relevant'), true);
+  assert.equal(await h.run('В Коврове обновили дорожное законодательство', false, 'relevant'), true);
   assert.equal(await h.run('Реклама дилера', false, 'target'), false);
   assert.equal(await h.run('Реклама дилера', true, 'all'), true);
   assert.deepEqual(h.saved.map(row => row.categoryId), ['auto', 'auto']);
+  assert.equal(h.saved[0].city, 'Ковров');
 });
 
 test('целевой повторный разбор создаёт тематическую новость с медиа и счётчиками рядом со старым контактным лидом', async () => {

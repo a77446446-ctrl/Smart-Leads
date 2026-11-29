@@ -5,7 +5,7 @@ import Image from 'next/image';
 import { MapPin, Clock, Phone, Link as LinkIcon } from 'lucide-react';
 import { LeadText, LeadIcon } from '@/components/ui/LeadText';
 import { leadMapLabel } from '@/lib/lead-map-link';
-import { leadLocationLabel } from '@/lib/lead-location';
+import { knownLeadCity, leadLocationLabel } from '@/lib/lead-location';
 import { isApplicationThemeId, themePresentation, type ApplicationThemeId } from '@/lib/application-theme';
 import { themeHasPublications } from '@/lib/publication-policy';
 
@@ -41,7 +41,7 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme }: L
 
   // Mask contacts if it's not purchased yet, regardless of price
   const shouldMask = !isPurchased && !isInfo && !isPublic;
-  const locationLabel = theme === 'news' ? '' : leadLocationLabel(lead.rawText, lead.city);
+  const locationLabel = theme === 'news' ? knownLeadCity(lead.city) : leadLocationLabel(lead.rawText, lead.city);
 
   const renderTextWithLinks = (text: string, truncateAt?: number, markAddresses = true) => {
     if (!text) return null;

@@ -141,6 +141,7 @@ export default function SettingsPage() {
   const [verifyingAi, setVerifyingAi] = useState(false);
   const [aiStatus, setAiStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [aiErrorMsg, setAiErrorMsg] = useState('');
+  const [aiSelectionDirty, setAiSelectionDirty] = useState(false);
 
   const handleVerifyAiKey = async () => {
     const key = settings['maks_ai_api_key'];
@@ -322,6 +323,7 @@ export default function SettingsPage() {
       // Проверяем весь список до изменения формы: ошибка не означает пустую очередь.
       readSavedParserChats(settingsMap['maks_parsing_chats']);
       setSettings(settingsMap);
+      setAiSelectionDirty(false);
       if (settingsMap['maks_parsing_chats']) {
         try { 
             let chats = JSON.parse(settingsMap['maks_parsing_chats']); 
@@ -480,6 +482,7 @@ export default function SettingsPage() {
         ? persistProxyDraft : undefined);
       setStatus('success');
       setHasUnsavedChanges(false);
+      setAiSelectionDirty(false);
       setTimeout(() => setStatus('idle'), 3000);
       addLog('Настройки и чаты сохранены', 'success');
     } catch (error) { 
@@ -1062,6 +1065,7 @@ export default function SettingsPage() {
                     onClick={() => {
                       setSettings({ ...settings, [AI_ENABLED_KEY]: aiEnabled ? 'false' : 'true', [AI_PROVIDER_KEY]: aiProvider });
                       setHasUnsavedChanges(true);
+                      setAiSelectionDirty(true);
                     }}
                     className={cn(
                       "w-10 h-5 rounded-full flex items-center transition-colors px-1 shrink-0",
@@ -1087,6 +1091,7 @@ export default function SettingsPage() {
                         onChange={() => {
                           setSettings({ ...settings, [AI_PROVIDER_KEY]: id });
                           setHasUnsavedChanges(true);
+                          setAiSelectionDirty(true);
                         }}
                       />
                       <span className="block cursor-pointer rounded-md px-2 py-2 text-center text-xs font-semibold text-zinc-400 peer-checked:bg-accent peer-checked:text-black peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-disabled:cursor-default">
@@ -1096,8 +1101,9 @@ export default function SettingsPage() {
                   ))}
                 </fieldset>
                 <p className="text-xs text-zinc-400">
-                  {aiEnabled ? '«Всё» получает категории. «Целевые» получают категории и отбор заявок.' : 'В обоих режимах действуют локальные правила.'}
+                  {aiEnabled ? 'ИИ определяет рубрику и город. «Целевые» также учитывают оценку и спам.' : 'В обоих режимах действуют локальные правила.'}
                 </p>
+                {aiSelectionDirty && <p className="text-xs text-amber-300" role="status">Сохраните общие настройки, чтобы применить выбор ИИ.</p>}
                 {aiEnabled && aiProvider === 'deepseek' && (
                   <div className="space-y-2">
                     <label htmlFor="deepseek-api-key" className="block text-xs text-zinc-300">API-ключ ИИ DeepSeek</label>
@@ -1152,7 +1158,7 @@ export default function SettingsPage() {
                 )}
             </div>
             
-            {aiEnabled && aiProvider === 'position-api' && <PositionApiSettings parserRunning={parserRunning} />}
+            {aiEnabled && aiProvider === 'position-api' && <PositionApiSettings parserRunning={parserRunning} lastParserRun={lastParserRun} />}
 
             <div className="pt-4 border-t border-zinc-700">
               <div className="flex items-center justify-between mb-3">

@@ -6,6 +6,7 @@ import { useUser } from '@/store/useUser';
 import { Search, Filter, Loader2 } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { isApplicationThemeId, themePresentation, type ApplicationThemeId } from '@/lib/application-theme';
+import { knownLeadCity } from '@/lib/lead-location';
 
 
 export default function DashboardPage() {
@@ -92,11 +93,14 @@ export default function DashboardPage() {
 
   // Extract unique categories and cities from available leads
   const availableCategories = Array.from(new Set(leads.map(l => l.category?.name))).filter(Boolean);
-  const availableCities = Array.from(new Set(leads.map(l => l.city))).filter(Boolean).sort();
+  const availableCities = Array.from(new Set(leads.flatMap(lead => {
+    const city = knownLeadCity(lead.city);
+    return city ? [city] : [];
+  }))).sort((left, right) => left.localeCompare(right, 'ru'));
 
   const filteredLeads = leads.filter(l => {
     const matchesCat = activeCategory === 'all' || l.category?.name === activeCategory;
-    const matchesCity = activeCity === 'all' || l.city === activeCity;
+    const matchesCity = activeCity === 'all' || knownLeadCity(l.city) === activeCity;
     const matchesSearch = l.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
                           l.rawText.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           l.city.toLowerCase().includes(searchQuery.toLowerCase());

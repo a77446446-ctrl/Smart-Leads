@@ -159,6 +159,7 @@ export async function completeWithPositionApi(apiKey: string, model: string, mes
   return result;
 }
 
-export async function testPositionApiModel(apiKey: string, model: string): Promise<void> {
-  await completeWithPositionApi(apiKey, model, [{ role: 'user', content: 'Ответь одним словом: OK.' }], 80_000);
+export async function testPositionApiModel(apiKey: string, model: string): Promise<number | null> {
+  const { totalTokens } = await completeWithPositionApi(apiKey, model, [{ role: 'user', content: 'Ответь одним словом: OK.' }], 80_000);
+  return totalTokens;
 }

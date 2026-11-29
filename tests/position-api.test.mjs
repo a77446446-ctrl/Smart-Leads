@@ -40,7 +40,7 @@ test('администратор подключает PositionAPI, сохран�
     assert.equal(request.model, model);
     assert.deepEqual(request.thinking, { type: 'disabled' });
     testRequests += 1;
-    return Response.json({ choices: [{ message: { content: 'OK' } }] });
+    return Response.json({ choices: [{ message: { content: 'OK' } }], usage: { total_tokens: 23 } });
   });
 
   const prisma = { setting: {
@@ -94,7 +94,7 @@ test('администратор подключает PositionAPI, сохран�
   const balanceRequest = { nextUrl: new URL(`${origin}/api/admin/settings/position-api?balance=1`) };
   assert.deepEqual(await (await route.GET(balanceRequest)).json(), { balance });
   assert.equal(catalogRequests, catalogsBeforeBalance);
-  assert.deepEqual(await (await post({ action: 'test-model', model })).json(), { success: true });
+  assert.deepEqual(await (await post({ action: 'test-model', model })).json(), { success: true, totalTokens: 23 });
   assert.equal(testRequests, 1);
 
   balanceResponse = { tokens: null };
