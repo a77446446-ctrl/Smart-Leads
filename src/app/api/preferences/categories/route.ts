@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readActiveApplicationTheme } from '@/lib/application-theme';
 import { AuthenticationError, requireCurrentUser } from '@/lib/auth/current-user';
 import { buildMaxBotLink } from '@/lib/max-bot';
 import { prisma } from '@/lib/prisma';
@@ -8,9 +9,14 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     const user = await requireCurrentUser();
+    const activeTheme = await readActiveApplicationTheme(prisma);
     const [categories, preferences] = await Promise.all([
       prisma.category.findMany({
-        where: { active: true },
+        where: {
+          active: true,
+          ...(activeTheme ? { theme: activeTheme } : { theme: null }),
+          slug: { not: 'global_pro' },
+        },
         orderBy: { name: 'asc' },
         select: { id: true, name: true, slug: true },
       }),
@@ -57,8 +63,13 @@ export async function POST(request: Request) {
       }
     }
 
+    const activeTheme = await readActiveApplicationTheme(prisma);
     const category = await prisma.category.findFirst({
-      where: { id: categoryId, active: true },
+      where: {
+        id: categoryId,
+        active: true,
+        ...(activeTheme ? { theme: activeTheme } : {}),
+      },
       select: { id: true },
     });
     if (!category) return NextResponse.json({ error: 'Категория не найдена' }, { status: 404 });

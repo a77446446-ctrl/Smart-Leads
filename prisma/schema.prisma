@@ -73,6 +73,7 @@ model BlockedMaxUser {
 
 model Category {
   id                String                   @id @default(uuid())
+  theme             String?
   name              String
   slug              String                   @unique
   plusKeywords      String?
@@ -94,6 +95,8 @@ model Category {
   subscriptions     Subscription[]
   userPreferences   UserCategoryPreference[]
   paymentOrders     PaymentOrder[]
+
+  @@index([theme, active])
 }
 
 model Subscription {

@@ -48,7 +48,7 @@ function harness({ categories = rules, aiFailure = false, processed = null, sett
     './themed-message-processor': { selectMessageProcessor: async legacy => legacy },
     '@/lib/prisma': { prisma }, '@/lib/parser-lease': {},
     '@/lib/parser-accounts': { safeParserError: error => String(error) },
-    '@/lib/max-chat-url': {}, '@/lib/lead-title': titles, '@/lib/parser-message-policy': messagePolicy,
+    '@/lib/max-chat-url': {}, '@/lib/application-theme': themes, '@/lib/lead-title': titles, '@/lib/parser-message-policy': messagePolicy,
     '@/lib/python-runtime': {}, '@/lib/redact-contact': contacts, '@/lib/lead-date': dates,
     '@/lib/lead-source-link': sourceLinks,
     './bot-outbox': { createLeadWithDeliveries: async lead => { leads.push(lead); } },

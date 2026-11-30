@@ -59,10 +59,15 @@ export async function POST(request: Request) {
       }, { headers });
     }
 
-    const category = await prisma.category.findUnique({
-      where: { slug: processed.category },
-      select: { id: true, name: true, leadPrice: true, ttlMinutes: true },
-    });
+    const category = typeof prisma.category.findFirst === 'function'
+      ? await prisma.category.findFirst({
+          where: { slug: processed.category, ...(theme ? { theme } : {}) },
+          select: { id: true, name: true, leadPrice: true, ttlMinutes: true },
+        })
+      : await prisma.category.findUnique({
+          where: { slug: processed.category },
+          select: { id: true, name: true, leadPrice: true, ttlMinutes: true },
+        });
     if (!category) {
       return NextResponse.json({
         status: 'ignored',

@@ -11,6 +11,7 @@ import {
   synchronizeParserSessionFiles,
 } from '@/lib/parser-accounts';
 import { normalizeMaxChatUrl } from '@/lib/max-chat-url';
+import { buildOtherCategorySlug, readActiveApplicationTheme } from '@/lib/application-theme';
 import { buildLeadTitle } from '@/lib/lead-title';
 import { buildParserMessageFingerprint, isTechnicalParserMessage } from '@/lib/parser-message-policy';
 import { parserPythonExecutable, parserPythonSpawnError } from '@/lib/python-runtime';
@@ -265,18 +266,21 @@ function cleanMessageText(text: string, chatTitle: string): string {
 
 async function resolveCategory(categoryValue: unknown) {
   const value = String(categoryValue || 'other').trim().slice(0, 100);
+  const activeTheme = await readActiveApplicationTheme(prisma);
+  const themeScope = activeTheme ? { theme: activeTheme } : {};
   const existing = await withDbRetry(() => prisma.category.findFirst({
-    where: { OR: [{ slug: value }, { slug: value.toLowerCase() }, { name: value }] },
+    where: { ...themeScope, OR: [{ slug: value }, { slug: value.toLowerCase() }, { name: value }] },
   }));
   if (existing) return existing;
+  const otherSlug = buildOtherCategorySlug(activeTheme);
   const fallback = await withDbRetry(() => prisma.category.findFirst({
-    where: { OR: [{ slug: 'other' }, { name: { in: ['Другое', 'Прочее', 'Other'] } }] },
+    where: { ...themeScope, OR: [{ slug: 'other' }, { slug: otherSlug }, { name: { in: ['Другое', 'Прочее', 'Other'] } }] },
   }));
   if (fallback) return fallback;
   return withDbRetry(() => prisma.category.upsert({
-    where: { slug: 'other' },
-    update: {},
-    create: { name: 'Другое', slug: 'other', leadPrice: 50 },
+    where: { slug: otherSlug },
+    update: activeTheme ? { theme: activeTheme } : {},
+    create: { name: 'Другое', slug: otherSlug, theme: activeTheme, leadPrice: 50 },
   }));
 }
 

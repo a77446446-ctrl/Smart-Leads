@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readActiveApplicationTheme } from '@/lib/application-theme';
 import { aiService } from '@/services/ai';
 import { prisma } from '@/lib/prisma';
 import { verifyBearerSecret } from '@/lib/security/api-secret';
@@ -25,12 +26,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Текст лида должен содержать от 1 до 20000 символов' }, { status: 400 });
     }
 
-    const processed = await aiService.processLead(rawText);
+    const [activeTheme, processed] = await Promise.all([
+      readActiveApplicationTheme(prisma),
+      aiService.processLead(rawText),
+    ]);
     if (processed.isSpam) {
       return NextResponse.json({ status: 'ignored', reason: 'spam' });
     }
 
-    const category = await prisma.category.findUnique({ where: { slug: processed.category } });
+    const category = await prisma.category.findFirst({
+      where: {
+        slug: processed.category,
+        ...(activeTheme ? { theme: activeTheme } : {}),
+      },
+    });
     if (!category) {
       return NextResponse.json({ status: 'ignored', reason: 'category_not_found' });
     }

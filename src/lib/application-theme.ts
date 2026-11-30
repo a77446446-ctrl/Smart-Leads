@@ -52,3 +52,29 @@ const THEME_PRESENTATIONS: Record<ApplicationThemeId, ThemePresentation> = {
 export function themePresentation(theme: unknown): ThemePresentation {
   return isApplicationThemeId(theme) ? THEME_PRESENTATIONS[theme] : THEME_PRESENTATIONS.orders;
 }
+
+type SettingLookupClient = {
+  setting?: {
+    findUnique?: (args: { where: { key: string }; select?: { value: true } }) => Promise<{ value: string } | null>;
+  };
+};
+
+export async function readActiveApplicationTheme(client: SettingLookupClient): Promise<ApplicationThemeId | null> {
+  const findUnique = client?.setting?.findUnique;
+  if (typeof findUnique !== 'function') return null;
+  const row = await findUnique({ where: { key: APPLICATION_THEME_SETTING_KEY }, select: { value: true } });
+  return isApplicationThemeId(row?.value) ? row.value : null;
+}
+
+export function buildCategorySlug(name: string, theme: ApplicationThemeId | null): string {
+  const base = name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '') || `cat-${Date.now()}`;
+  return theme ? `${theme}-${base}`.slice(0, 90) : base.slice(0, 90);
+}
+
+export function buildOtherCategorySlug(theme: ApplicationThemeId | null): string {
+  return theme ? `other-${theme}` : 'other';
+}

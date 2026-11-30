@@ -8,7 +8,7 @@ import { AI_ENABLED_KEY, AI_PROVIDER_KEY, DEEPSEEK_COMPLETIONS_URL, DEEPSEEK_MOD
 import { readAiChatCompletion, type AiChatCompletion, type AiChatMessage } from '@/lib/ai-chat-completion';
 import { completeWithPositionApi, decryptPositionApiConfig, PositionApiError } from '@/lib/position-api';
 import { POSITION_API_SETTING_KEY } from '@/lib/security/secret-mask';
-import { APPLICATION_THEMES, APPLICATION_THEME_SETTING_KEY } from '@/lib/application-theme';
+import { APPLICATION_THEMES, APPLICATION_THEME_SETTING_KEY, isApplicationThemeId } from '@/lib/application-theme';
 import { knownLeadCity } from '@/lib/lead-location';
 
 export interface RawLead {
@@ -240,15 +240,18 @@ function applyModelVerdict(
 }
 
 async function prepareLeadAnalyzer(): Promise<LeadAnalyzer> {
-  const [rows, categories] = await Promise.all([
-    prisma.setting.findMany({
-      where: { key: { in: ['maks_spam_keywords', AI_ENABLED_KEY, AI_PROVIDER_KEY, 'maks_ai_api_key', POSITION_API_SETTING_KEY, APPLICATION_THEME_SETTING_KEY] } },
-      select: { key: true, value: true },
-    }),
-    prisma.category.findMany({ where: { active: true }, select: { slug: true, name: true, plusKeywords: true, minusKeywords: true } }),
-  ]);
+  const rows = await prisma.setting.findMany({
+    where: { key: { in: ['maks_spam_keywords', AI_ENABLED_KEY, AI_PROVIDER_KEY, 'maks_ai_api_key', POSITION_API_SETTING_KEY, APPLICATION_THEME_SETTING_KEY] } },
+    select: { key: true, value: true },
+  });
   const settings = new Map(rows.map(({ key, value }) => [key, value] as const));
-  const theme = APPLICATION_THEMES.find(item => item.id === settings.get(APPLICATION_THEME_SETTING_KEY))?.name;
+  const themeId = settings.get(APPLICATION_THEME_SETTING_KEY);
+  const activeTheme = isApplicationThemeId(themeId) ? themeId : null;
+  const theme = APPLICATION_THEMES.find(item => item.id === activeTheme)?.name;
+  const categories = await prisma.category.findMany({
+    where: { active: true, ...(activeTheme ? { theme: activeTheme } : {}) },
+    select: { slug: true, name: true, plusKeywords: true, minusKeywords: true },
+  });
   const resolution = resolveProvider(settings);
   const provider = resolution && 'complete' in resolution ? resolution : null;
   const status = provider ? 'ИИ включён · ' + provider.label + ' · активных рубрик: ' + categories.filter(category => category.slug !== 'other').length

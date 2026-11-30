@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminGuard } from '@/lib/auth/admin-guard';
 import { prisma } from '@/lib/prisma';
+import { buildCategorySlug, readActiveApplicationTheme } from '@/lib/application-theme';
 import { normalizeMaxNumericId } from '@/lib/max-bot';
 import { rublesToKopecks } from '@/lib/money';
 
@@ -46,7 +47,11 @@ export async function GET() {
   if (denied) return denied;
 
   try {
-    return NextResponse.json(await prisma.category.findMany({ orderBy: { name: 'asc' } }));
+    const activeTheme = await readActiveApplicationTheme(prisma);
+    const where = activeTheme
+      ? { theme: activeTheme }
+      : { theme: null, slug: { not: 'global_pro' } };
+    return NextResponse.json(await prisma.category.findMany({ where, orderBy: { name: 'asc' } }));
   } catch (error) {
     console.error('[ADMIN CATEGORY GET]', error);
     return NextResponse.json({ error: 'Не удалось загрузить категории' }, { status: 500 });
@@ -96,6 +101,7 @@ export async function POST(request: Request) {
     if (!SHOWCASE_KINDS.has(showcaseKind)) {
       return NextResponse.json({ error: 'Некорректный тип канала-витрины' }, { status: 400 });
     }
+    const activeTheme = await readActiveApplicationTheme(prisma);
     const payload = {
       name,
       leadPrice: parseMoney(data.leadPrice, 'Цена лида'),
@@ -114,9 +120,21 @@ export async function POST(request: Request) {
     let category;
     if (id) {
       category = await prisma.$transaction(async (tx) => {
-        const previous = await tx.category.findUnique({ where: { id }, select: { showcaseChatId: true } });
+        const previous = await tx.category.findUnique({ where: { id }, select: { showcaseChatId: true, theme: true } });
+        const targetTheme = previous?.theme ?? activeTheme;
+        const duplicateInTheme = await tx.category.findFirst({
+          where: {
+            theme: targetTheme,
+            name: { equals: name, mode: 'insensitive' },
+            id: { not: id },
+          },
+          select: { id: true },
+        });
+        if (duplicateInTheme) {
+          throw new Error('Категория с таким названием уже существует в этой теме');
+        }
 
-        const updated = await tx.category.update({ where: { id }, data: payload });
+        const updated = await tx.category.update({ where: { id }, data: { ...payload, theme: targetTheme } });
 
         if (showcaseEnabled && showcaseChatId) {
           if (previous?.showcaseChatId && previous.showcaseChatId !== showcaseChatId) {
@@ -174,14 +192,24 @@ export async function POST(request: Request) {
         return updated;
       }, { timeout: 30_000 });
     } else {
+      const duplicateInTheme = await prisma.category.findFirst({
+        where: {
+          theme: activeTheme,
+          name: { equals: name, mode: 'insensitive' },
+        },
+        select: { id: true },
+      });
+      if (duplicateInTheme) {
+        return NextResponse.json({ error: 'Категория с таким названием уже существует в этой теме' }, { status: 409 });
+      }
+      const candidateSlug = buildCategorySlug(name, activeTheme);
+      const slugTaken = await prisma.category.findUnique({ where: { slug: candidateSlug }, select: { id: true } });
+      const slug = slugTaken ? `${candidateSlug}-${Date.now().toString(36)}`.slice(0, 100) : candidateSlug;
       category = await prisma.category.create({
         data: {
           ...payload,
-          slug: name
-            .normalize('NFKD')
-            .toLowerCase()
-            .replace(/[^\p{L}\p{N}]+/gu, '-')
-            .replace(/^-+|-+$/g, '') || `cat-${Date.now()}`,
+          theme: activeTheme,
+          slug,
         },
       });
     }
@@ -193,6 +221,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Категория с таким названием или slug уже существует' }, { status: 409 });
     }
     const message = error instanceof Error ? error.message : 'Не удалось сохранить категорию';
+    if (message === 'Категория с таким названием уже существует в этой теме') {
+      return NextResponse.json({ error: message }, { status: 409 });
+    }
     if (message.startsWith('Поле «') || message === 'Некорректный URL изображения') {
       return NextResponse.json({ error: message }, { status: 400 });
     }

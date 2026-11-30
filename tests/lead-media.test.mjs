@@ -122,14 +122,18 @@ test('файлы: импорт, повтор, квота, закрытый HTTP-
 });
 
 test('настройка фотографий проверяет администратора и происхождение запроса', async () => {
-  let admin = false, sameOrigin = false, writes = 0, lastWhere = null, lastData = null;
+  let admin = false, sameOrigin = false, writes = 0, lastWhere = null, lastData = null, savedTheme = null;
   const route = loadTs('src/app/api/admin/category-media/route.ts', {
     'next/server': { NextResponse: { json: Response.json } },
     '@/lib/auth/admin-guard': { adminGuard: async () => admin ? null : Response.json({}, { status: 403 }) },
+    '@/lib/application-theme': loadTs('src/lib/application-theme.ts', {}),
     '@/lib/same-app-origin': { isSameAppOrigin: () => sameOrigin },
     '@/lib/bounded-json': { readBoundedJson: request => request.json() },
     '@/lib/prisma': {
       prisma: {
+        setting: {
+          findUnique: async () => savedTheme ? { value: savedTheme } : null,
+        },
         category: {
           updateMany: async ({ where, data }) => {
             lastWhere = where ?? null;
@@ -169,7 +173,12 @@ test('настройка фотографий проверяет админис�
 
   const allRes = await post({ applyToAll: true, capturePhotos: true, showReactions: false });
   assert.equal(allRes.status, 200);
-  assert.equal(lastWhere, null);
+  assert.deepEqual(lastWhere, { theme: null, slug: { not: 'global_pro' } });
   assert.equal(lastData.showReactions, false);
   assert.equal((await allRes.json()).updatedCount, 5);
+
+  savedTheme = 'news';
+  const themedAllRes = await post({ applyToAll: true, capturePhotos: true, showReactions: true });
+  assert.equal(themedAllRes.status, 200);
+  assert.deepEqual(lastWhere, { theme: 'news' });
 });

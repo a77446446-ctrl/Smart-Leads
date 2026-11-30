@@ -6,7 +6,48 @@ import { originalBeforeRecovery } from './parser-recovery-extension.mjs';
 export const ORIGINAL_PARSER_NORMALIZED_SHA256 = '02d18d99caaac3e18ac1a377af0f388068c6fd2486b5b7a60910acd29dd7b4af';
 export function originalParserSource(source) {
   source = originalBeforeRecovery('parser', source);
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
   const changes = [
+    // 30.11.2026: разрешена изоляция категорий по активной теме приложения.
+    ["import { buildOtherCategorySlug, readActiveApplicationTheme } from '@/lib/application-theme';", ''],
+    [[
+      'async function resolveCategory(categoryValue: unknown) {',
+      "  const value = String(categoryValue || 'other').trim().slice(0, 100);",
+      '  const activeTheme = await readActiveApplicationTheme(prisma);',
+      '  const themeScope = activeTheme ? { theme: activeTheme } : {};',
+      '  const existing = await withDbRetry(() => prisma.category.findFirst({',
+      '    where: { ...themeScope, OR: [{ slug: value }, { slug: value.toLowerCase() }, { name: value }] },',
+      '  }));',
+      '  if (existing) return existing;',
+      '  const otherSlug = buildOtherCategorySlug(activeTheme);',
+      '  const fallback = await withDbRetry(() => prisma.category.findFirst({',
+      "    where: { ...themeScope, OR: [{ slug: 'other' }, { slug: otherSlug }, { name: { in: ['Другое', 'Прочее', 'Other'] } }] },",
+      '  }));',
+      '  if (fallback) return fallback;',
+      '  return withDbRetry(() => prisma.category.upsert({',
+      '    where: { slug: otherSlug },',
+      '    update: activeTheme ? { theme: activeTheme } : {},',
+      "    create: { name: 'Другое', slug: otherSlug, theme: activeTheme, leadPrice: 50 },",
+      '  }));',
+      '}',
+    ].join(eol), [
+      'async function resolveCategory(categoryValue: unknown) {',
+      "  const value = String(categoryValue || 'other').trim().slice(0, 100);",
+      '  const existing = await withDbRetry(() => prisma.category.findFirst({',
+      '    where: { OR: [{ slug: value }, { slug: value.toLowerCase() }, { name: value }] },',
+      '  }));',
+      '  if (existing) return existing;',
+      '  const fallback = await withDbRetry(() => prisma.category.findFirst({',
+      "    where: { OR: [{ slug: 'other' }, { name: { in: ['Другое', 'Прочее', 'Other'] } }] },",
+      '  }));',
+      '  if (fallback) return fallback;',
+      '  return withDbRetry(() => prisma.category.upsert({',
+      "    where: { slug: 'other' },",
+      '    update: {},',
+      "    create: { name: 'Другое', slug: 'other', leadPrice: 50 },",
+      '  }));',
+      '}',
+    ].join(eol)],
     // 26.09.2026: сохранение настроек во время парсинга не должно откатываться его результатом.
     ["import { saveParserChatResults } from './parser-chat-results';", ''],
     ['  await saveParserChatResults(legacyChats);', [

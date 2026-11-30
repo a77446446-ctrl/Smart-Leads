@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { 
   Plus, 
   Edit2, 
@@ -71,6 +71,7 @@ const initialFormData = {
 
 export default function AdminCategoriesPage() {
   const [applicationTheme, setApplicationTheme] = useState<ApplicationThemeId | null>(null);
+  const previousThemeRef = useRef<ApplicationThemeId | null | undefined>(undefined);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -321,6 +322,33 @@ export default function AdminCategoriesPage() {
     }
   };
 
+  const handleThemeSaved = useCallback((nextTheme: ApplicationThemeId | null) => {
+    const previous = previousThemeRef.current;
+    previousThemeRef.current = nextTheme;
+    setApplicationTheme(nextTheme);
+    if (previous !== undefined && previous !== nextTheme) {
+      setEditingId(null);
+      setFormData({
+        name: '',
+        paymentMode: 'LEAD',
+        leadPrice: 0,
+        subscriptionPrice: 0,
+        active: true,
+        ttlMinutes: 1440,
+        imageUrl: '',
+        showcaseChatId: '',
+        showcaseEnabled: false,
+        showcaseKind: 'PUBLIC'
+      });
+      setPlusTags([]);
+      setMinusTags([]);
+      setPlusInput('');
+      setMinusInput('');
+      setLoading(true);
+      void fetchCategories();
+    }
+  }, []);
+
   if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-accent" /></div>;
 
   return (
@@ -334,8 +362,8 @@ export default function AdminCategoriesPage() {
         </div>
       </div>
 
-      <ApplicationThemeSettings onSaved={setApplicationTheme} />
-      <CategoryMediaSettings categories={categories} enabled={applicationTheme !== null} onSaved={fetchCategories} />
+      <ApplicationThemeSettings onSaved={handleThemeSaved} />
+      <CategoryMediaSettings key={applicationTheme ?? 'none'} categories={categories} enabled={applicationTheme !== null} onSaved={fetchCategories} />
 
       {/* Форма категории выбранной темы. */}
       <div className="flex flex-col rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden shadow-lg">

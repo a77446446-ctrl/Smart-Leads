@@ -4,7 +4,7 @@ import { areEquivalentPublications, canonicalPublicationText, cleanLeadText } fr
 import { publicationExpiresAt, type PhotoMessage } from '@/lib/lead-media';
 import { attachLeadPhotos, attachLeadVideos, discardStagedPhotos } from './lead-media';
 import { prisma } from '@/lib/prisma';
-import { APPLICATION_THEME_SETTING_KEY, isApplicationThemeId } from '@/lib/application-theme';
+import { APPLICATION_THEME_SETTING_KEY, buildOtherCategorySlug, isApplicationThemeId } from '@/lib/application-theme';
 import { classifyLeadCategory } from '@/lib/lead-category';
 import { buildParserMessageFingerprint, isTechnicalParserMessage } from '@/lib/parser-message-policy';
 import { buildLeadContentFingerprint, DuplicateLeadError, isUniqueConstraintError } from '@/lib/lead-identity';
@@ -35,7 +35,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
   if (!isApplicationThemeId(setting.value)) throw new Error('Неизвестная тема приложения. Проверьте раздел «Категории».');
   const theme = setting.value;
   const publicAccess = themeHasPublications(theme);
-  const categories = await prisma.category.findMany({ where: { active: true }, orderBy: { slug: 'asc' } });
+  const categories = await prisma.category.findMany({ where: { active: true, theme }, orderBy: { slug: 'asc' } });
 
   return async (message, chatUrl, _chatTitle, parseAll, logs) => {
     try {
@@ -172,8 +172,18 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
       let category = categories.find(item => item.slug === categorySlug && categoryMatched);
       if (!parseAll && !category) return false;
       if (!category) {
-        // Режим «Всё» сохраняет несовпавшие сообщения в общую рубрику, даже если она выключена для отбора.
-        category = await prisma.category.upsert({ where: { slug: 'other' }, update: {}, create: { name: 'Другое', slug: 'other', leadPrice: publicAccess ? 0 : 50 } });
+        // Режим «Всё» сохраняет несовпавшие сообщения в общую рубрику текущей темы, даже если она выключена для отбора.
+        const otherSlug = buildOtherCategorySlug(theme);
+        const existingOther = typeof prisma.category.findFirst === 'function'
+          ? await prisma.category.findFirst({
+              where: { theme, OR: [{ slug: 'other' }, { slug: otherSlug }, { name: { in: ['Другое', 'Прочее', 'Other'] } }] },
+            })
+          : null;
+        category = existingOther ?? await prisma.category.upsert({
+          where: { slug: otherSlug },
+          update: { theme },
+          create: { name: 'Другое', slug: otherSlug, theme, leadPrice: publicAccess ? 0 : 50 },
+        });
       }
       const data: Prisma.LeadUncheckedCreateInput = {
         title: newsText !== null ? (newsText ? buildLeadTitle(newsText) : 'Новость') : original.split(/\r?\n/).find(line => line.trim())!.trim().slice(0, 200),

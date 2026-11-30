@@ -67,7 +67,7 @@ export async function GET(request: Request) {
         where.publicationTheme = theme;
       } else {
         where.accessMode = 'CONTACT';
-        where.AND = [{ OR: [{ publicationTheme: theme }, { publicationTheme: null }] }];
+        where.AND = [{ OR: [{ publicationTheme: theme }, { publicationTheme: null, category: { is: { OR: [{ theme }, { theme: null }] } } }] }];
       }
     }
 

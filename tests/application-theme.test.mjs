@@ -87,3 +87,60 @@ test('общие настройки не позволяют обойти про�
   assert.deepEqual((await (await h.settings().GET()).json()).map(row => row.key), ['maks_active_target_chats']);
   assert.equal(h.rows.get(catalog.APPLICATION_THEME_SETTING_KEY), 'news');
 });
+
+test('категории изолированы по темам: смена темы скрывает старые рубрики и возвращает их при возврате', async () => {
+  let activeTheme = 'news';
+  const stored = [];
+  const categoryPrisma = {
+    setting: {
+      findUnique: async ({ where }) => where.key === catalog.APPLICATION_THEME_SETTING_KEY ? { key: where.key, value: activeTheme } : null,
+    },
+    category: {
+      findMany: async ({ where }) => stored.filter(item => (!where?.theme || item.theme === where.theme) && (where?.theme !== null || item.theme === null)),
+      findFirst: async ({ where }) => stored.find(item =>
+        item.theme === where.theme
+        && item.name.toLowerCase() === where.name.equals.toLowerCase()
+        && (!where.id?.not || item.id !== where.id.not)
+      ) ?? null,
+      findUnique: async ({ where }) => stored.find(item => item.slug === where.slug || item.id === where.id) ?? null,
+      create: async ({ data }) => {
+        const created = { id: `cat-${stored.length + 1}`, ...data };
+        stored.push(created);
+        return created;
+      },
+      update: async ({ where, data }) => {
+        const idx = stored.findIndex(item => item.id === where.id);
+        stored[idx] = { ...stored[idx], ...data };
+        return stored[idx];
+      },
+    },
+    $transaction: async (fn) => fn(categoryPrisma),
+  };
+  const api = loadTs('src/app/api/admin/category/route.ts', {
+    'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    '@/lib/auth/admin-guard': { adminGuard: async () => null },
+    '@/lib/prisma': { prisma: categoryPrisma },
+    '@/lib/application-theme': catalog,
+    '@/lib/max-bot': { normalizeMaxNumericId: () => null },
+    '@/lib/money': { rublesToKopecks: (value) => Number(value) },
+  });
+
+  const postCat = (name) => api.POST(new Request('https://app.example/api/admin/category', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }),
+  }));
+
+  assert.equal((await postCat('Другое')).status, 200);
+  assert.equal((await postCat('Спорт')).status, 200);
+  assert.equal((await postCat('Спорт')).status, 409);
+  assert.deepEqual((await (await api.GET()).json()).map(item => item.name), ['Другое', 'Спорт']);
+
+  activeTheme = 'jobs';
+  assert.deepEqual(await (await api.GET()).json(), []);
+  assert.equal((await postCat('Другое')).status, 200);
+  assert.equal((await postCat('Вакансии')).status, 200);
+  assert.deepEqual((await (await api.GET()).json()).map(item => item.name), ['Другое', 'Вакансии']);
+
+  activeTheme = 'news';
+  assert.deepEqual((await (await api.GET()).json()).map(item => item.name), ['Другое', 'Спорт']);
+  assert.notEqual(stored.find(item => item.theme === 'news' && item.name === 'Другое').slug, stored.find(item => item.theme === 'jobs' && item.name === 'Другое').slug);
+});

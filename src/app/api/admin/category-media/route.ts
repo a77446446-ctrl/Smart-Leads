@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { adminGuard } from '@/lib/auth/admin-guard';
+import { readActiveApplicationTheme } from '@/lib/application-theme';
 import { prisma } from '@/lib/prisma';
 import { readBoundedJson } from '@/lib/bounded-json';
 import { isSameAppOrigin } from '@/lib/same-app-origin';
@@ -59,8 +60,10 @@ export async function POST(request: Request) {
       ...(input.showReactions === undefined ? {} : { showReactions: input.showReactions as boolean }),
     };
 
+    const activeTheme = applyToAll ? await readActiveApplicationTheme(prisma) : null;
+    const allWhere = activeTheme ? { theme: activeTheme } : { theme: null, slug: { not: 'global_pro' } };
     const result = await prisma.category.updateMany({
-      ...(applyToAll ? {} : { where: targetIds!.length === 1 ? { id: targetIds![0] } : { id: { in: targetIds! } } }),
+      where: applyToAll ? allWhere : (targetIds!.length === 1 ? { id: targetIds![0] } : { id: { in: targetIds! } }),
       data,
     });
 

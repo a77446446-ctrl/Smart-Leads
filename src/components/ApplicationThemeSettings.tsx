@@ -87,7 +87,7 @@ export function ApplicationThemeSettings({ onSaved }: { onSaved: (theme: Applica
           {busy ? 'Сохранение…' : 'Сохранить тему'}
         </button>
       </div>
-      {selected && selected !== saved && <p className="text-sm text-amber-300">Выбор ещё не сохранён. Смена темы заменит предыдущую; существующие категории останутся. Проверьте, что они подходят новой теме.</p>}
+      {selected && selected !== saved && <p className="text-sm text-amber-300">Выбор ещё не сохранён. У каждой темы свой отдельный список категорий: прежние рубрики сохранятся и вернутся при обратном переключении.</p>}
       {message && <p role="status" className="text-sm text-accent">{message}</p>}
       <div className="rounded-lg border border-zinc-700 bg-zinc-950 p-4 space-y-3 text-sm text-zinc-300">
         <h3 className="font-bold text-white">Как заполнить категории</h3>
