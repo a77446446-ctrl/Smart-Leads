@@ -58,7 +58,13 @@ export async function POST(request: Request) {
       create: { key: 'maks_parser_last_run', value: startedAt },
     });
 
-    const result = await maxParser.sync(lease);
+    const result = await maxParser.sync(lease, { trigger: 'auto' });
+    const finishedAt = Date.now().toString();
+    await prisma.setting.upsert({
+      where: { key: 'maks_parser_last_run' },
+      update: { value: finishedAt },
+      create: { key: 'maks_parser_last_run', value: finishedAt },
+    }).catch(() => {});
     return NextResponse.json(result);
   } catch (error) {
     if (lease) await releaseParserLease(lease, 'ERROR').catch(() => console.error('[ПАРСЕР] Не удалось снять блокировку'));

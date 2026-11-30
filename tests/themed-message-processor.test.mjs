@@ -37,9 +37,14 @@ async function harness({ theme = 'news', categories = rules, aiFails = false, se
           && where.OR.some(condition => Object.entries(condition).every(([key, value]) => row[key] === value)));
         return row ? { ...row, category: categories.find(rule => rule.id === row.categoryId) ?? {} } : null;
       },
-      findMany: async ({ where }) => saved
-        .filter(row => row.accessMode === where.accessMode && (!where.publicationTheme || row.publicationTheme === where.publicationTheme) && !row.deletedAt)
-        .map(row => ({ ...row, category: categories.find(rule => rule.id === row.categoryId) ?? {} })),
+      findMany: async ({ where }) => {
+        if (Array.isArray(where?.OR) && where.OR.some((clause) => Object.hasOwn(clause, 'publishedAt') && clause.publishedAt === null)) {
+          throw new Error('PrismaClientValidationError: publishedAt не может быть null');
+        }
+        return saved
+          .filter(row => row.accessMode === where.accessMode && (!where.publicationTheme || row.publicationTheme === where.publicationTheme) && !row.deletedAt)
+          .map(row => ({ ...row, category: categories.find(rule => rule.id === row.categoryId) ?? {} }));
+      },
       create: insert,
       update: async ({ where, data }) => { const row = saved.find(item => item.id === where.id); Object.assign(row, data); return row; },
     },

@@ -548,8 +548,11 @@ async function saveChats(chats: ParserChat[]): Promise<void> {
   await saveParserChatResults(legacyChats);
 }
 
-async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
+async function syncWithoutLease(leaseToken: string, trigger?: 'auto' | 'manual'): Promise<SyncResult> {
   const logs: LogEntry[] = [];
+  if (trigger === 'auto') pushLog(logs, 'Начинается автопарсинг');
+  else if (trigger === 'manual') pushLog(logs, 'Запущен ручной парсинг');
+  if (logs.length > 0) await saveParserProgress(logs);
   let leadsCount = 0;
   let failedChats = 0;
   try {
@@ -674,7 +677,7 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
         });
       }
       const workerDetail = worker.status === 'EMPTY' && worker.error ? `; ${worker.error}` : '';
-      pushLog(logs, `[${item.chat.name}] сообщений: ${worker.messages.length}, новых лидов: ${chatLeads}${workerDetail}`);
+      pushLog(logs, `Парсинг чата [${item.chat.name}] закончен: сообщений ${worker.messages.length}, новых лидов: ${chatLeads}${workerDetail}`);
       await saveChats([item.chat]);
       await saveParserProgress(logs);
       await new Promise((resolve) => setTimeout(resolve, 3000));
@@ -689,7 +692,7 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
     });
     const analysisSummary = analyzer.summary();
     if (analysisSummary) pushLog(logs, analysisSummary);
-    pushLog(logs, `Готово. Лидов: ${leadsCount}; ошибок чатов: ${failedChats}`);
+    pushLog(logs, `Парсинг закончен. Новых лидов: ${leadsCount}; ошибок чатов: ${failedChats}`);
     if (failedChats > 0) {
       const errorLog = logs.slice().reverse().find(l => l.msg.includes('ERROR') || l.msg.includes('TIMEOUT') || l.msg.includes('PROXY') || l.msg.includes('AUTH') || l.msg.includes('Ошибка'));
       const msg = errorLog ? errorLog.msg.slice(0, 500) : `Сбой в ${failedChats} чатах.`;
@@ -705,7 +708,7 @@ async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {
 }
 
 export const maxParser = {
-  sync: async (reservedLease?: string): Promise<SyncResult> => {
+  sync: async (reservedLease?: string, options?: { trigger?: 'auto' | 'manual' }): Promise<SyncResult> => {
     const leaseToken = reservedLease ?? await acquireParserLease();
     if (!leaseToken) {
       return { success: true, skipped: true, leadsCount: 0, logs: [{ time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' }), msg: 'Парсер уже выполняется другим процессом', type: 'info' }] };
@@ -715,7 +718,7 @@ export const maxParser = {
       void refreshParserLease(leaseToken).catch(() => console.error('[ПАРСЕР] Не удалось продлить блокировку прохода'));
     }, 60_000);
     try {
-      const result = await syncWithoutLease(leaseToken);
+      const result = await syncWithoutLease(leaseToken, options?.trigger);
       const { message, logs } = result;
       if (message && !logs.some(log => log.msg.includes(message))) {
         pushLog(logs, message, 'error');
@@ -725,6 +728,12 @@ export const maxParser = {
       return result;
     } finally {
       clearInterval(heartbeat);
+      const finishedAt = Date.now().toString();
+      await prisma.setting.upsert({
+        where: { key: 'maks_parser_last_run' },
+        update: { value: finishedAt },
+        create: { key: 'maks_parser_last_run', value: finishedAt },
+      }).catch(() => {});
       await releaseParserLease(leaseToken, leaseResult);
     }
   },

@@ -49,7 +49,8 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
       }
       const original = message.text.replace(/\u0000/g, '').trim();
       const engagement = normalizeEngagement(message.engagement, true);
-      const publishedAt = engagement?.publishedAt ? new Date(engagement.publishedAt) : undefined;
+      const parsedPublishedAt = engagement?.publishedAt ? new Date(engagement.publishedAt) : undefined;
+      const publishedAt = parsedPublishedAt && Number.isFinite(parsedPublishedAt.getTime()) ? parsedPublishedAt : undefined;
       const body = engagement?.body || cleanLeadText(original);
       const newsText = theme === 'news' ? removeNewsContacts(body, _chatTitle) : null;
       const displayedEngagement = engagement && newsText ? { ...engagement, body: newsText } : engagement;
@@ -97,7 +98,10 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
             accessMode: 'PUBLIC',
             publicationTheme: theme,
             deletedAt: null,
-            OR: [{ publishedAt: { gte: windowStart, lte: windowEnd } }, { publishedAt: null, createdAt: { gte: windowStart, lte: windowEnd } }],
+            OR: [
+              { publishedAt: { gte: windowStart, lte: windowEnd } },
+              { createdAt: { gte: windowStart, lte: windowEnd } },
+            ],
           },
           orderBy: { createdAt: 'desc' },
           take: 80,
@@ -160,10 +164,12 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
         if (original.length <= 15 || original.length >= 2000 || !hasActionableLeadContact(contactText) || hasOnlyExpiredLeadDates(original)) return false;
       }
       let metadata: Awaited<ReturnType<typeof aiService.processLead>> | null = null;
-      try { metadata = await (analyzer?.processLead ?? aiService.processLead)(body, parseAll); }
-      catch (error) {
-        if (!parseAll && !publicAccess) throw error;
-        log(logs, `Анализ метаданных недоступен: ${safeParserError(error)}`);
+      if (!(publicAccess && parseAll && match.matched)) {
+        try { metadata = await (analyzer?.processLead ?? aiService.processLead)(body, parseAll); }
+        catch (error) {
+          if (!parseAll && !publicAccess) throw error;
+          log(logs, `Анализ метаданных недоступен: ${safeParserError(error)}`);
+        }
       }
       if (!parseAll && metadata && (!publicAccess || metadata.analyzedByAi) && (metadata.isSpam || metadata.score < 30)) return false;
 

@@ -5,11 +5,10 @@
 import { originalBeforeRecovery } from './parser-recovery-extension.mjs';
 export const ORIGINAL_PARSER_NORMALIZED_SHA256 = '02d18d99caaac3e18ac1a377af0f388068c6fd2486b5b7a60910acd29dd7b4af';
 export function originalParserSource(source) {
-  source = originalBeforeRecovery('parser', source);
-  const eol = source.includes('\r\n') ? '\r\n' : '\n';
-  const changes = [
-    // 30.11.2026: разрешена изоляция категорий по активной теме приложения.
-    ["import { buildOtherCategorySlug, readActiveApplicationTheme } from '@/lib/application-theme';", ''],
+  source = source.replace(/\r\n/g, '\n');
+  const nov30Changes = [
+    // 30.11.2026: разрешена изоляция категорий по активной теме приложения, метки запуска и обновление времени окончания.
+    ["import { buildOtherCategorySlug, readActiveApplicationTheme } from '@/lib/application-theme';\n", ''],
     [[
       'async function resolveCategory(categoryValue: unknown) {',
       "  const value = String(categoryValue || 'other').trim().slice(0, 100);",
@@ -30,7 +29,7 @@ export function originalParserSource(source) {
       "    create: { name: 'Другое', slug: otherSlug, theme: activeTheme, leadPrice: 50 },",
       '  }));',
       '}',
-    ].join(eol), [
+    ].join('\n'), [
       'async function resolveCategory(categoryValue: unknown) {',
       "  const value = String(categoryValue || 'other').trim().slice(0, 100);",
       '  const existing = await withDbRetry(() => prisma.category.findFirst({',
@@ -47,7 +46,58 @@ export function originalParserSource(source) {
       "    create: { name: 'Другое', slug: 'other', leadPrice: 50 },",
       '  }));',
       '}',
-    ].join(eol)],
+    ].join('\n')],
+    [[
+      "async function syncWithoutLease(leaseToken: string, trigger?: 'auto' | 'manual'): Promise<SyncResult> {",
+      '  const logs: LogEntry[] = [];',
+      "  if (trigger === 'auto') pushLog(logs, 'Начинается автопарсинг');",
+      "  else if (trigger === 'manual') pushLog(logs, 'Запущен ручной парсинг');",
+      '  if (logs.length > 0) await saveParserProgress(logs);',
+    ].join('\n'), [
+      'async function syncWithoutLease(leaseToken: string): Promise<SyncResult> {',
+      '  const logs: LogEntry[] = [];',
+    ].join('\n')],
+    [
+      '      pushLog(logs, `Парсинг чата [${item.chat.name}] закончен: сообщений ${worker.messages.length}, новых лидов: ${chatLeads}${workerDetail}`);',
+      '      pushLog(logs, `[${item.chat.name}] сообщений: ${worker.messages.length}, новых лидов: ${chatLeads}${workerDetail}`);',
+    ],
+    [
+      '    pushLog(logs, `Парсинг закончен. Новых лидов: ${leadsCount}; ошибок чатов: ${failedChats}`);',
+      '    pushLog(logs, `Готово. Лидов: ${leadsCount}; ошибок чатов: ${failedChats}`);',
+    ],
+    [
+      "  sync: async (reservedLease?: string, options?: { trigger?: 'auto' | 'manual' }): Promise<SyncResult> => {",
+      '  sync: async (reservedLease?: string): Promise<SyncResult> => {',
+    ],
+    [
+      '      const result = await syncWithoutLease(leaseToken, options?.trigger);',
+      '      const result = await syncWithoutLease(leaseToken);',
+    ],
+    [[
+      '    } finally {',
+      '      clearInterval(heartbeat);',
+      '      const finishedAt = Date.now().toString();',
+      '      await prisma.setting.upsert({',
+      "        where: { key: 'maks_parser_last_run' },",
+      '        update: { value: finishedAt },',
+      "        create: { key: 'maks_parser_last_run', value: finishedAt },",
+      '      }).catch(() => {});',
+      '      await releaseParserLease(leaseToken, leaseResult);',
+      '    }',
+    ].join('\n'), [
+      '    } finally {',
+      '      clearInterval(heartbeat);',
+      '      await releaseParserLease(leaseToken, leaseResult);',
+      '    }',
+    ].join('\n')],
+  ];
+  for (const [after, before] of nov30Changes) {
+    if (source.split(after).length !== 2) throw new Error('Не совпадает согласованная точка изменения парсера: ' + after);
+    source = source.replace(after, before);
+  }
+
+  source = originalBeforeRecovery('parser', source);
+  const changes = [
     // 26.09.2026: сохранение настроек во время парсинга не должно откатываться его результатом.
     ["import { saveParserChatResults } from './parser-chat-results';", ''],
     ['  await saveParserChatResults(legacyChats);', [
@@ -56,7 +106,7 @@ export function originalParserSource(source) {
       '    update: { value: JSON.stringify(legacyChats) },',
       "    create: { key: 'maks_parsing_chats', value: JSON.stringify(legacyChats) },",
       '  });',
-    ].join(source.includes('\r\n') ? '\r\n' : '\n')],
+    ].join('\n')],
     ['          .filter((item): item is WorkerResult[\'messages\'][number] => Boolean(item && typeof item.text === \'string\'))',
       '          .filter((item): item is { text: string; id?: string } => Boolean(item && typeof item.text === \'string\'))'],
     ['  messages: Array<{ text: string; id?: string; photos?: StagedPhoto[]; photoError?: string; photoReport?: PhotoReport; engagement?: unknown }>;',
@@ -72,7 +122,7 @@ export function originalParserSource(source) {
   ];
   for (const [after, before] of changes) {
     if (source.split(after).length !== 2) throw new Error('Не совпадает согласованная точка подключения тематического обработчика');
-    const suffix = before === '' ? (source.slice(source.indexOf(after) + after.length).startsWith('\r\n') ? '\r\n' : '\n') : '';
+    const suffix = before === '' ? (source.slice(source.indexOf(after) + after.length).startsWith('\n') ? '\n' : '') : '';
     source = source.replace(after + suffix, before);
   }
   return source.replace(/\r\n/g, '\n');

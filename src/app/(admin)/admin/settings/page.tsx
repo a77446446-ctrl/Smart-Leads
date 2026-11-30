@@ -251,17 +251,18 @@ export default function SettingsPage() {
     return () => controller.abort();
   }, [settingsLoaded]);
 
+  const nearAutoRun = autoParseEnabled && nextRunSeconds <= 5;
   useEffect(() => {
     if (!settingsLoaded) return;
     const refresh = () => { if (!document.hidden) void fetchSettings(true); };
     refresh();
-    const interval = setInterval(refresh, 5000);
+    const interval = setInterval(refresh, syncing || nearAutoRun ? 2000 : 5000);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [settingsLoaded]);
+  }, [settingsLoaded, syncing, nearAutoRun]);
 
   const fetchSettings = async (silent = false) => {
     if (settingsRequestRef.current) return;
@@ -613,10 +614,32 @@ export default function SettingsPage() {
     }
   };
 
-  const handleAutoParseToggle = (enabled: boolean) => {
+  const persistQuickParserSetting = async (key: string, value: string): Promise<boolean> => {
+    try {
+      const response = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, value }),
+      });
+      if (!response.ok) return false;
+      setSettings((prev) => ({ ...prev, [key]: value }));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleAutoParseToggle = async (enabled: boolean) => {
     setAutoParseEnabled(enabled);
-    setHasUnsavedChanges(true);
-    addLog(enabled ? 'Авто-парсинг включен' : 'Авто-парсинг отключен', 'info');
+    if (enabled) setClock(Date.now());
+    const saved = await persistQuickParserSetting('maks_parser_auto', enabled ? 'true' : 'false');
+    if (saved) {
+      addLog(enabled ? 'Авто-парсинг включён и сохранён' : 'Авто-парсинг отключён и сохранён', 'info');
+      void fetchSettings(true);
+    } else {
+      setHasUnsavedChanges(true);
+      addLog(enabled ? 'Авто-парсинг включён (нажмите «Сохранить»)' : 'Авто-парсинг отключён (нажмите «Сохранить»)', 'info');
+    }
   };
 
   const handleRetentionDaysChange = (days: number) => {
@@ -625,10 +648,16 @@ export default function SettingsPage() {
     addLog(`Срок хранения лидов изменен на ${days} дн.`, 'info');
   };
 
-  const handleIntervalChange = (newInterval: number) => {
+  const handleIntervalChange = async (newInterval: number) => {
     setParseInterval(newInterval);
-    setHasUnsavedChanges(true);
-    addLog(`Интервал парсинга: ${newInterval / 60} мин.`, 'info');
+    const saved = await persistQuickParserSetting('maks_parser_interval', String(newInterval));
+    if (saved) {
+      addLog(`Интервал автопарсинга: ${newInterval / 60} мин. (сохранено)`, 'info');
+      void fetchSettings(true);
+    } else {
+      setHasUnsavedChanges(true);
+      addLog(`Интервал парсинга: ${newInterval / 60} мин.`, 'info');
+    }
   };
 
   const addLog = (msg: string, type: 'info' | 'success' | 'error' = 'info') => {
@@ -644,7 +673,8 @@ export default function SettingsPage() {
       const data = await res.json().catch(() => null);
       if (!res.ok || data?.running !== true) throw new Error(data?.message || `Сервер вернул ${res.status}`);
       setParserRunning(true);
-      addLog(data.alreadyRunning ? 'Парсер уже выполняется' : 'Парсинг запущен. Ход работы появится в журнале.', 'info');
+      addLog(data.alreadyRunning ? 'Парсер уже выполняется' : 'Запущен ручной парсинг. Ход работы появится в журнале.', 'info');
+      setTimeout(() => void fetchSettings(true), 1200);
     } catch (error) {
       const message = error instanceof Error && error.name !== 'TimeoutError' ? error.message : 'Сервер не подтвердил запуск. Проверьте статус в журнале.';
       addLog(message, 'error');
@@ -1262,8 +1292,8 @@ export default function SettingsPage() {
                 {syncing ? 'РАБОТАЕТ СЕЙЧАС' : 
                  !autoParseEnabled ? 'РУЧНОЙ РЕЖИМ' : 
                  !isInsideParsingWindow() ? 'СТОП' : 
-                 nextRunSeconds === 0 ? 'ОЖИДАНИЕ ПЛАНИРОВЩИКА' :
-                 `В ОЧЕРЕДИ ${Math.floor(nextRunSeconds / 60)}:${String(nextRunSeconds % 60).padStart(2, '0')}`}
+                 nextRunSeconds === 0 ? 'ЗАПУСК АВТОПАРСИНГА...' :
+                 `СЛЕДУЮЩИЙ ЧЕРЕЗ ${Math.floor(nextRunSeconds / 60)}:${String(nextRunSeconds % 60).padStart(2, '0')}`}
               </span>
               <select
                 value={parseInterval}

@@ -26,7 +26,7 @@ export async function POST(request: Request) {
 
     const reservedLease = lease;
     after(async () => {
-      const [parser, payments] = await Promise.allSettled([maxParser.sync(reservedLease), reconcilePayments()]);
+      const [parser, payments] = await Promise.allSettled([maxParser.sync(reservedLease, { trigger: 'manual' }), reconcilePayments()]);
       if (parser.status === 'rejected') console.error('[ПАРСЕР] Не удалось завершить ручной проход');
       if (payments.status === 'rejected') console.error('[ПЛАТЕЖИ] Не удалось проверить статусы платежей');
     });
