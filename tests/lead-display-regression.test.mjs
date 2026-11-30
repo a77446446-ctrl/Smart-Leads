@@ -70,6 +70,31 @@ test('повтор рекламы из другого чата и с иной д
   assert.deepEqual(uniqueLeadCards([second, withPhoto])[0].media, withPhoto.media);
 });
 
+test('одинаковые новости с разной подписью или дополнением UPD не дублируются в ленте', () => {
+  const baseText = 'Испанский премьер Санчес уходит с поста генсека Социалистической партии страны.\nПо итогам парламентских выборов его партия проиграла оппозиции.';
+  const first = {
+    accessMode: 'PUBLIC',
+    publishedAt: '2026-11-30T10:40:00.000Z',
+    rawText: `${baseText}\nоткрыть новость`,
+    media: [{ id: 'photo-1' }],
+  };
+  const sameLowerUpper = {
+    accessMode: 'PUBLIC',
+    publishedAt: '2026-11-30T10:41:00.000Z',
+    rawText: `${baseText}\nОткрыть новость`,
+    media: [],
+  };
+  const updatedWithUpd = {
+    accessMode: 'PUBLIC',
+    publishedAt: '2026-11-30T10:40:00.000Z',
+    rawText: `${baseText}\nUPD: Санчес отказался от депутатского мандата.`,
+    media: [],
+  };
+  const result = uniqueLeadCards([updatedWithUpd, sameLowerUpper, first]);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].media.length, 1);
+});
+
 // Исполняем реальные TSX-компоненты через React SSR, без подмены их разметки.
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../', import.meta.url));

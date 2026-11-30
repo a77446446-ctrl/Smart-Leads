@@ -918,7 +918,7 @@ export default function SettingsPage() {
                <div className="bg-zinc-950 border border-zinc-700 p-3 rounded-lg flex gap-3 items-center">
                   <div className="text-accent"><ShieldCheck size={20} /></div>
                   <div className="text-[9px] text-white font-bold uppercase leading-relaxed">
-                    Без прокси: браузер запускается на сервере Calyphity. VPN на вашем устройстве на него не влияет.
+                    Без прокси: браузер запускается на сервере приложения. VPN на вашем устройстве на него не влияет.
                   </div>
                </div>
              )}

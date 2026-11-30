@@ -34,7 +34,17 @@
     const publishedAt = day && time ? new Date(`${day[0]}-${String(day[1]).padStart(2,'0')}-${String(day[2]).padStart(2,'0')}T${time.padStart(5,'0')}:00+03:00`).toISOString() : undefined;
     const links = [...new Set(Array.from(body?.querySelectorAll('a[href]') || []).map(a => a.href).filter(url => /^https?:\/\//i.test(url)))];
     const content = (text || 'Медиапубликация') + (links.length ? '\n\nКонтакты (ссылки): ' + links.join(' , ') : '');
-    rows.push({ text: content, id: node.getAttribute('data-mid') || node.getAttribute('data-id') || undefined,
+    const idNode = node.matches('[data-mid], [data-id], [data-message-id]')
+      ? node
+      : node.querySelector('[data-mid], [data-id], [data-message-id]');
+    const messageId = node.getAttribute('data-mid')
+      || node.getAttribute('data-id')
+      || node.getAttribute('data-message-id')
+      || idNode?.getAttribute('data-mid')
+      || idNode?.getAttribute('data-id')
+      || idNode?.getAttribute('data-message-id')
+      || undefined;
+    rows.push({ text: content, id: messageId,
       domIndex: node.closest('[data-index]')?.getAttribute('data-index'),
       engagement: { body: content, reactions: [], time, publishedAt } });
   }

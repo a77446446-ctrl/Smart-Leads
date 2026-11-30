@@ -6,12 +6,14 @@ const EMOJI_PREFIX = /^(?:[\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|
 const META_LINE = new RegExp(EMOJI_PREFIX.source + '(?:(?:сегодня|вчера|завтра)?\\s*(?:в\\s*)?(?:[01]?\\d|2[0-3]):[0-5]\\d|\\d{1,7}(?:[.,]\\d+)?[kкmм]?|комментари[а-я]*|просмотр[а-я]*|реакци[а-я]*|поделил[а-я]*|переслал[а-я]*|изменен[а-я]*)\\s*$', 'iu');
 const VALUE_LABEL = /(?:оплат\p{L}*|зарплат\p{L}*|оклад|ставк\p{L}*|бюджет|сумм\p{L}*|телефон|контакт|адрес|дом|кв\.?|корпус|начало|окончание|смен\p{L}*|график|время)\s*[:—–-]?$/iu;
 const PROMO_FOOTER = /^(?:подборка вакансий|больше вакансий|все вакансии|подписывайтесь|подпишись|подписывайся|переходи в|наш канал|telegram канал).*/iu;
+const NEWS_LINK_PATTERN = /(?:https?:\/\/[^\s]+|(?:[a-z0-9-]+\.)+[a-z]{2,}\/[^\s]*|@[a-z0-9_]+)/giu;
+const PUBLICATION_TAIL_LINE = /^(?:открыть новость|читать далее|читать полностью|подробнее|источник\s*[:—-]?.*|подпис\p{L}*\s+на\s+.*)$/iu;
 
 /** Удаляет хвост интерфейса, сохраняя числа и время внутри объявления. */
 function cleanBlock(lines: string[]): string[] {
   const result = lines.filter((line) => !PROMO_FOOTER.test(line) && !/^[_\-\s=~*]{4,}$/.test(line));
   while (result.length && !result.at(-1)) result.pop();
-  
+
   if (result.length === 0) return result;
 
   let end = result.length - 1;
@@ -28,7 +30,7 @@ function cleanBlock(lines: string[]): string[] {
   while (label >= 0 && !result[label]) label--;
   // «Начало смены: / 09:15» и «Оплата: / 4500» — данные объявления, не счётчики.
   if (label >= 0 && VALUE_LABEL.test(result[label])) return result;
-  
+
   result.splice(start, end - start + 1);
   while (result.length && !result.at(-1)) result.pop();
   return result;
@@ -53,10 +55,10 @@ function legacyIdentityText(value: string): string {
     }
   }
   output.push(...cleanBlock(block));
-  
+
   let result = output.join('\n');
   result = result.replace(/(?:^|\s)(?:[Мм]\.|[Мм]етро)\s+([А-ЯЁ][а-яёА-ЯЁ0-9\s-]+)/gu, ' Ⓜ️ $1').trim();
-  
+
   return result.replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -76,12 +78,95 @@ export function currentLeadContentKey(lead: { rawText: string; phone?: string | 
   return JSON.stringify([text, phone]);
 }
 
+/** Канонический текст публикации без ссылок, регистра и хвостовых призывов каналов. */
+export function canonicalPublicationText(rawText: string): string {
+  return cleanLeadText(rawText)
+    .split(/^[ \t]*Контакты\s*\(ссылки\)\s*:/imu, 1)[0]
+    .replace(/\[(?:контакт скрыт(?::(?:phone|link|yandex))?|ссылка скрыта)\]|контакт\s+скрыт/giu, ' ')
+    .replace(NEWS_LINK_PATTERN, ' ')
+    .split('\n')
+    .map((line) => line.replace(/[\u200b-\u200f\u2060\ufeff]/g, '').trim())
+    .filter((line) => line && !PUBLICATION_TAIL_LINE.test(line))
+    .join(' ')
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Сравнивает две публикации с учётом дополнений в конце (например UPD) и разных хвостов. */
+export function areEquivalentPublications(firstRawText: string, secondRawText: string): boolean {
+  const first = canonicalPublicationText(firstRawText);
+  const second = canonicalPublicationText(secondRawText);
+  if (!first || !second) return false;
+  if (first === second) return true;
+  const [shorter, longer] = first.length <= second.length ? [first, second] : [second, first];
+  if (shorter.length < 60) return false;
+  if (longer.startsWith(shorter)) return true;
+  let commonPrefix = 0;
+  while (commonPrefix < shorter.length && shorter[commonPrefix] === longer[commonPrefix]) {
+    commonPrefix++;
+  }
+  return commonPrefix >= Math.max(85, Math.floor(shorter.length * 0.65));
+}
+
+type UniqueLeadCandidate = {
+  rawText: string;
+  phone?: string | null;
+  media?: { id: string }[];
+  accessMode?: string;
+  publishedAt?: string | Date | null;
+  createdAt?: string | Date | null;
+};
+
+function leadTimestampMs(lead: UniqueLeadCandidate): number | null {
+  const value = lead.publishedAt ?? lead.createdAt;
+  if (!value) return null;
+  const ms = value instanceof Date ? value.getTime() : Date.parse(String(value));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function withinSamePublicationWindow(first: UniqueLeadCandidate, second: UniqueLeadCandidate): boolean {
+  const firstMs = leadTimestampMs(first);
+  const secondMs = leadTimestampMs(second);
+  if (firstMs === null || secondMs === null) return firstMs === secondMs;
+  return Math.abs(firstMs - secondMs) <= 18 * 3_600_000;
+}
+
+function shouldReplacePublicCard(current: UniqueLeadCandidate, incoming: UniqueLeadCandidate): boolean {
+  const currentMedia = current.media?.length || 0;
+  const incomingMedia = incoming.media?.length || 0;
+  if (incomingMedia !== currentMedia) return incomingMedia > currentMedia;
+  return canonicalPublicationText(incoming.rawText).length > canonicalPublicationText(current.rawText).length;
+}
+
 /** Старые записи остаются в БД вместе с покупками; в списке показываем одну копию. */
-export function uniqueLeadCards<T extends { rawText: string; phone?: string | null; media?: { id: string }[] }>(leads: T[]): T[] {
+export function uniqueLeadCards<T extends UniqueLeadCandidate>(leads: T[]): T[] {
   const positions = new Map<string, number>();
+  const publicEntries: { index: number; lead: T }[] = [];
   const visible: T[] = [];
   for (const lead of leads) {
     if (!cleanLeadText(lead.rawText)) { visible.push(lead); continue; }
+    if (lead.accessMode === 'PUBLIC') {
+      const canonical = canonicalPublicationText(lead.rawText);
+      const match = publicEntries.find(({ lead: existing }) =>
+        withinSamePublicationWindow(lead, existing)
+        && ((canonical && canonical === canonicalPublicationText(existing.rawText))
+          || areEquivalentPublications(lead.rawText, existing.rawText)),
+      );
+      if (!match) {
+        const index = visible.length;
+        visible.push(lead);
+        publicEntries.push({ index, lead });
+      } else if (shouldReplacePublicCard(visible[match.index], lead)) {
+        const merged = !(lead.media?.length) && visible[match.index].media?.length
+          ? { ...lead, media: visible[match.index].media }
+          : lead;
+        visible[match.index] = merged;
+        match.lead = merged;
+      }
+      continue;
+    }
     // Старая неверная дата или повторная публикация из другого чата не должна
     // занимать несколько карточек с одинаковым содержимым в текущей ленте.
     const key = currentLeadContentKey(lead);

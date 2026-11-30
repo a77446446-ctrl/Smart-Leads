@@ -63,6 +63,22 @@ class HistoryTests(unittest.TestCase):
             fallback_rows = [{'text': 'Новость', 'domIndex': '7', 'engagement': {'body': 'Новость'}}]
             enrich_engagement(page, fallback_rows)
             self.assertTrue(fallback_rows[0]['engagement']['reactions'][0]['image'].startswith('data:image/png;base64,'))
+
+            page.set_content('''<div class="history">
+              <div data-index="5"><div class="messageWrapper"><div class="bubbleContent">
+                <span class="text">Амурские тигры попали в фотоловушку</span>
+                <button class="reaction"><img alt="👍"><span class="counter">432</span></button>
+                <span class="meta"><span class="views">56,7K</span> 13:58</span>
+              </div></div></div>
+              <div data-index="8"><div class="messageWrapper"><div class="bubbleContent">
+                <span class="text">Трамп выступил против ударов по Ирану</span>
+                <span class="meta"><span class="views">57,8K</span> 13:58</span>
+              </div></div></div>
+            </div>''')
+            shifted_rows = [{'text': 'Трамп выступил против ударов по Ирану', 'domIndex': '5', 'engagement': {'body': 'Трамп выступил против ударов по Ирану', 'reactions': []}}]
+            enrich_engagement(page, shifted_rows)
+            self.assertEqual(shifted_rows[0]['engagement']['views'], '57,8K')
+            self.assertEqual(shifted_rows[0]['engagement']['reactions'], [])
             browser.close()
 
 if __name__ == '__main__':

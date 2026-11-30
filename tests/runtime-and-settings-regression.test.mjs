@@ -45,4 +45,5 @@ test('прокси сохраняется зашифрованно, а моби�
   assert.match(settings, /flex-1 truncate/);
   assert.match(login, /\/api\/auth\/max-link/);
   assert.match(link, /buildMaxMiniAppLink\('home'\)/);
+  assert.doesNotMatch(settings, /Calyphity/i);
 });

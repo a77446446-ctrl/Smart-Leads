@@ -33,34 +33,47 @@ async (input) => {
     }
     return { urls: [...new Set(entries.map(entry => entry.url).filter(Boolean))], pending: entries.filter(entry => !entry.url).map(entry => entry.target) };
   };
+  const wrapperMatchesText = (wrapper, expectedTexts, isMediaOnly) => {
+    const body = wrapper.querySelector('.bubbleContent > .text');
+    const bodyText = body ? textOf(body) : '';
+    if (isMediaOnly) return !bodyText && Boolean(wrapper.querySelector('.bubbleContent > .media'));
+    if (bodyText && expectedTexts.includes(bodyText)) return true;
+    const full = textOf(wrapper);
+    return Boolean(full && expectedTexts.includes(full));
+  };
   const locate = message => {
     const candidates = Array.from(document.querySelectorAll(candidateSelector));
     const text = normalize(message.text.split('\n\nКонтакты (ссылки): ')[0]);
     if (!text) return { urls: [] };
-    // Индекс принадлежит одной публикации текущей истории MAX.
+    const stableBody = normalize(message.engagement?.body?.split('\n\nКонтакты (ссылки): ')[0]);
+    const expectedTexts = [...new Set([stableBody, text].filter(Boolean))];
+    const isMediaOnly = text === 'Медиапубликация' && (!stableBody || stableBody === 'Медиапубликация');
+
+    // Индекс может сместиться при виртуальной прокрутке MAX: всегда подтверждаем текст внутри обёртки.
     if (message.domIndex != null) {
       const rows = Array.from(document.querySelectorAll('.history [data-index]'))
         .filter(node => node.getAttribute('data-index') === message.domIndex);
-      const wrappers = rows.flatMap(node => Array.from(node.querySelectorAll('.messageWrapper')));
+      const wrappers = rows
+        .flatMap(node => Array.from(node.querySelectorAll('.messageWrapper')))
+        .filter(wrapper => wrapperMatchesText(wrapper, expectedTexts, isMediaOnly));
       if (wrappers.length === 1) return { container: wrappers[0], ...inspect(wrappers[0]) };
       if (wrappers.length > 1) return { urls: [], error: 'Не удалось однозначно связать фотографии с сообщением MAX' };
     }
     // Счётчики меняются во время загрузки фото. Сопоставляем стабильное тело сообщения,
     // сохраняя границу messageWrapper и проверку единственности совпадения.
-    const stableBody = message.engagement?.body?.split('\n\nКонтакты (ссылки): ')[0];
-    if (stableBody) {
-      const wrappers = Array.from(document.querySelectorAll('.messageWrapper')).filter(node => {
-        const body = node.querySelector('.bubbleContent > .text');
-        return body && textOf(body) === normalize(stableBody);
-      });
-      const indexed = wrappers.filter(node => message.domIndex != null && node.closest('[data-index]')?.getAttribute('data-index') === message.domIndex);
+    if (stableBody || isMediaOnly) {
+      const wrappers = Array.from(document.querySelectorAll('.messageWrapper'))
+        .filter(node => wrapperMatchesText(node, expectedTexts, isMediaOnly));
+      const indexed = wrappers.filter(node => message.domIndex != null
+        && node.closest('[data-index]')?.getAttribute('data-index') === message.domIndex);
       const matched = indexed.length === 1 ? indexed : wrappers;
       if (matched.length === 1) return { container: matched[0], ...inspect(matched[0]) };
       if (wrappers.length > 1) return { urls: [], error: 'Не удалось однозначно связать фотографии с сообщением MAX' };
     }
     const byId = message.id ? candidates.filter(node => visible(node)
-      && [node.getAttribute('data-mid'), node.getAttribute('data-id')].includes(message.id)) : [];
-    const matches = byId.length ? byId : candidates.filter(node => visible(node) && textOf(node) === text);
+      && [node.getAttribute('data-mid'), node.getAttribute('data-id'), node.getAttribute('data-message-id')].includes(message.id)
+      && (isMediaOnly || expectedTexts.some(expected => textOf(node).includes(expected)))) : [];
+    const matches = byId.length ? byId : candidates.filter(node => visible(node) && expectedTexts.includes(textOf(node)));
     // Совпавшие вложенные узлы относятся к одному сообщению; одинаковые соседние сообщения — нет.
     const leaves = matches.filter(node => !matches.some(other => other !== node && node.contains(other)));
     if (leaves.length !== 1) return {
@@ -71,7 +84,8 @@ async (input) => {
     let container = leaves[0];
     for (let depth = 0; container && depth < 7 && container !== document.body; depth++, container = container.parentElement) {
       const content = textOf(container);
-      if (!content.includes(text) || content.length > text.length + 180) break;
+      const matchedText = expectedTexts.find(expected => content.includes(expected));
+      if (!matchedText || content.length > matchedText.length + 180) break;
       // Не поднимаемся до списка чата, где можно захватить фотографию соседнего сообщения.
       if (Array.from(container.querySelectorAll(boundarySelector)).some(node =>
         !node.contains(leaves[0]) && !leaves[0].contains(node))) break;

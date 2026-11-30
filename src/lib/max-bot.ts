@@ -254,7 +254,7 @@ export function buildPurchaseMessage(lead: LeadMessageData): MaxMessagePayload {
 
 export function buildWelcomeMessage(): MaxMessagePayload {
   return {
-    text: 'Добро пожаловать в «ПО ДЕЛАМ». Здесь будут приходить новые заказы по выбранным категориям и контакты купленных лидов.',
+    text: 'Добро пожаловать! Сюда будут приходить новые заявки и публикации по выбранным категориям, а также контакты открытых лидов.',
     attachments: keyboard([{ text: 'Открыть приложение', url: buildMaxMiniAppLink('home') }]),
     notify: true,
   };

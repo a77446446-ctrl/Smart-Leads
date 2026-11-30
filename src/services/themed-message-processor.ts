@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { normalizeEngagement } from '@/lib/lead-engagement';
-import { cleanLeadText } from '@/lib/lead-display';
+import { areEquivalentPublications, canonicalPublicationText, cleanLeadText } from '@/lib/lead-content';
 import { publicationExpiresAt, type PhotoMessage } from '@/lib/lead-media';
 import { attachLeadPhotos, attachLeadVideos, discardStagedPhotos } from './lead-media';
 import { prisma } from '@/lib/prisma';
@@ -22,6 +22,10 @@ type MessageProcessor = (message: PhotoMessage, chatUrl: string, chatTitle: stri
 
 function log(logs: LogEntry[], msg: string, type: LogEntry['type'] = 'info') {
   if (logs.length < 500) logs.push({ time: new Date().toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' }), msg: msg.slice(0, 500), type });
+}
+
+function moscowDayKey(date: Date): string {
+  return date.toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' });
 }
 
 /** Выбор делается после получения сообщений; конфигурация стабильна в пределах пакета чата. */
@@ -50,26 +54,71 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
       const newsText = theme === 'news' ? removeNewsContacts(body, _chatTitle) : null;
       const displayedEngagement = engagement && newsText ? { ...engagement, body: newsText } : engagement;
       if (isTechnicalParserMessage(original)) return false;
-      // В режиме «Всё» одинаковые тексты разных публикаций остаются отдельными постами.
+
+      // В пределах одного канала сохраняем ключ сообщения; дедупликация между каналами не зависит от chatUrl.
       const sourcePublication = parseAll && publishedAt;
       const sourceIdentity = sourcePublication ? publishedAt.toISOString() + '\n' + body : original;
       const previousFingerprint = buildParserMessageFingerprint(chatUrl, message.id, sourceIdentity);
       const fingerprint = publicAccess ? buildParserMessageFingerprint(chatUrl + '\nпубликация:' + theme, message.id, sourceIdentity) : previousFingerprint;
       const legacyContentFingerprint = buildLeadContentFingerprint({ rawText: original });
-      const contentFingerprint = publicAccess || sourcePublication ? fingerprint : legacyContentFingerprint;
+      const normalizedBody = newsText !== null ? newsText : cleanLeadText(original);
+      const publicationCanonical = canonicalPublicationText(normalizedBody || original);
+      const crossChannelIdentity = publicAccess
+        ? `${publishedAt ? moscowDayKey(publishedAt) + '\n' : ''}${publicationCanonical || cleanLeadText(original)}`
+        : sourcePublication
+          ? `${moscowDayKey(publishedAt)}\n${cleanLeadText(body)}`
+          : '';
+      const contentFingerprint = (publicAccess || sourcePublication) && crossChannelIdentity
+        ? buildLeadContentFingerprint({ rawText: crossChannelIdentity })
+        : legacyContentFingerprint;
+
       if (publicAccess && (await prisma.parserSeenMessage.findUnique({ where: { fingerprint } })
         || await prisma.parserSeenMessage.findUnique({ where: { fingerprint: previousFingerprint } }))) return false;
-      const existing = await prisma.lead.findFirst({
+
+      let existing = await prisma.lead.findFirst({
         where: {
           ...(publicAccess ? { accessMode: 'PUBLIC', publicationTheme: theme } : { accessMode: 'CONTACT' }),
           OR: [{ fingerprint }, { contentFingerprint }, ...(publicAccess ? [{ fingerprint: previousFingerprint }] : []),
             ...(sourcePublication ? [{ contentFingerprint: legacyContentFingerprint, sourceChat: chatUrl }] : [{ rawText: original, sourceChat: chatUrl }])],
         },
-        select: { id: true, sourceChat: true, expiresAt: true, sourceEngagement: true,
-          category: { select: { capturePhotos: true, captureVideos: true } } },
+        select: {
+          id: true, rawText: true, sourceChat: true, expiresAt: true, sourceEngagement: true,
+          category: { select: { capturePhotos: true, captureVideos: true } },
+        },
       });
+
+      let matchedByEdit = false;
+      if (!existing && publicAccess && publicationCanonical.length >= 60 && typeof prisma.lead.findMany === 'function') {
+        const anchor = publishedAt ?? new Date();
+        const windowStart = new Date(anchor.getTime() - 18 * 3_600_000);
+        const windowEnd = new Date(anchor.getTime() + 18 * 3_600_000);
+        const recentCandidates = await prisma.lead.findMany({
+          where: {
+            accessMode: 'PUBLIC',
+            publicationTheme: theme,
+            deletedAt: null,
+            OR: [{ publishedAt: { gte: windowStart, lte: windowEnd } }, { publishedAt: null, createdAt: { gte: windowStart, lte: windowEnd } }],
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 80,
+          select: {
+            id: true, rawText: true, sourceChat: true, expiresAt: true, sourceEngagement: true,
+            category: { select: { capturePhotos: true, captureVideos: true } },
+          },
+        });
+        existing = recentCandidates.find(candidate =>
+          areEquivalentPublications(normalizedBody || original, candidate.rawText),
+        ) ?? null;
+        matchedByEdit = Boolean(existing);
+      }
+
       if (existing) {
         if (existing.sourceChat !== chatUrl || (existing.expiresAt && existing.expiresAt.getTime() <= Date.now())) return false;
+        const updateData: Prisma.LeadUpdateInput = {};
+        if (original.length > existing.rawText.length && (matchedByEdit || areEquivalentPublications(normalizedBody || original, existing.rawText))) {
+          updateData.rawText = original;
+          updateData.title = newsText !== null ? (newsText ? buildLeadTitle(newsText) : 'Новость') : original.split(/\r?\n/).find(line => line.trim())!.trim().slice(0, 200);
+        }
         if (displayedEngagement) {
           const savedEngagement = normalizeEngagement(existing.sourceEngagement, true);
           const sourceEngagement = { ...savedEngagement, ...displayedEngagement };
@@ -77,7 +126,15 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
           if (!displayedEngagement.reactions.some(reaction => reaction.emoji || reaction.image) && savedEngagement?.reactions.length) {
             sourceEngagement.reactions = savedEngagement.reactions;
           }
-          await prisma.lead.update({ where: { id: existing.id }, data: { sourceEngagement, ...(publishedAt ? { publishedAt } : {}), ...(sourcePublication ? { fingerprint, contentFingerprint } : {}) } });
+          updateData.sourceEngagement = sourceEngagement;
+          if (publishedAt) updateData.publishedAt = publishedAt;
+          if (sourcePublication && !matchedByEdit) {
+            updateData.fingerprint = fingerprint;
+            updateData.contentFingerprint = contentFingerprint;
+          }
+        }
+        if (Object.keys(updateData).length > 0) {
+          await prisma.lead.update({ where: { id: existing.id }, data: updateData });
         }
         if (existing.category.capturePhotos) {
           if (message.photoError) log(logs, message.photoError, 'error');

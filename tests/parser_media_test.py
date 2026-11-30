@@ -224,6 +224,35 @@ class PhotoTests(unittest.TestCase):
             self.assertEqual([group["urls"] for group in result], [["blob:https://max.ru/news"], ["blob:https://max.ru/neighbour"]])
             browser.close()
 
+    def test_dom_ignores_stale_dom_index_pointing_to_different_message(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_content('''<style>.history .messageWrapper {margin-left:300px;width:400px} img {width:300px;height:160px}</style>
+              <div class="history">
+                <div data-index="5"><div class="messageWrapper"><div class="bubbleContent">
+                  <div class="media"><img id="tigers"></div>
+                  <div class="text">Амурские тигры попали в фотоловушку</div>
+                </div></div></div>
+                <div data-index="8"><div class="messageWrapper"><div class="bubbleContent">
+                  <div class="media"><img id="trump"></div>
+                  <div class="text">Трамп выступил против ударов по Ирану</div>
+                </div></div></div>
+              </div>''')
+            page.evaluate('''() => { for (const img of document.querySelectorAll('img')) {
+              Object.defineProperty(img, 'naturalWidth', {value:300});
+              Object.defineProperty(img, 'naturalHeight', {value:160});
+              Object.defineProperty(img, 'currentSrc', {value:'blob:https://max.ru/' + img.id});
+            } }''')
+            result = page.evaluate(DOM_SCRIPT, [{
+                "text": "Трамп выступил против ударов по Ирану",
+                "domIndex": "5",
+                "engagement": {"body": "Трамп выступил против ударов по Ирану"},
+            }])
+            self.assertEqual(result[0]["urls"], ["blob:https://max.ru/trump"])
+            browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()

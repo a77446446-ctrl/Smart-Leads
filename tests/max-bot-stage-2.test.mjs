@@ -221,4 +221,8 @@ test('объявление до лимита MAX передаётся полно
   assert(payload.text.includes(rawText));
   assert.doesNotMatch(payload.text, /Показан фрагмент/);
   assert.match(payload.text, /Доступ к контакту: бесплатно/);
+
+  const welcome = bot.buildWelcomeMessage();
+  assert.doesNotMatch(welcome.text, /ПО ДЕЛАМ/i);
+  assert.match(welcome.text, /Добро пожаловать/);
 });

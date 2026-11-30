@@ -7,6 +7,7 @@ import * as dates from '../src/lib/lead-date.ts';
 import * as sourceLinks from '../src/lib/lead-source-link.ts';
 import * as engagement from '../src/lib/lead-engagement.ts';
 import * as display from '../src/lib/lead-display.ts';
+import * as leadContent from '../src/lib/lead-content.ts';
 import * as titles from '../src/lib/lead-title.ts';
 
 const rules = [
@@ -30,14 +31,22 @@ async function harness({ theme = 'news', categories = rules, aiFails = false, se
     parserSeenMessage: { findUnique: async () => seen ? { fingerprint: 'seen' } : null },
     setting: { findUnique: async () => { if (settingFails) throw new Error('Ошибка настроек'); return theme === null ? null : { value: theme }; } },
     category: { findMany: async () => categories.filter(c => c.active), upsert: async () => categories.find(c => c.slug === 'other') ?? ({ id: 'other', slug: 'other', leadPrice: 50 }) },
-    lead: { findFirst: async ({ where }) => {
-      const row = saved.find(row => row.accessMode === where.accessMode && (!where.publicationTheme || row.publicationTheme === where.publicationTheme)
-        && where.OR.some(condition => Object.entries(condition).every(([key, value]) => row[key] === value)));
-      return row ? { ...row, category: categories.find(rule => rule.id === row.categoryId) ?? {} } : null;
-    }, create: insert, update: async ({ where, data }) => { const row = saved.find(item => item.id === where.id); Object.assign(row, data); return row; } },
+    lead: {
+      findFirst: async ({ where }) => {
+        const row = saved.find(row => row.accessMode === where.accessMode && (!where.publicationTheme || row.publicationTheme === where.publicationTheme)
+          && where.OR.some(condition => Object.entries(condition).every(([key, value]) => row[key] === value)));
+        return row ? { ...row, category: categories.find(rule => rule.id === row.categoryId) ?? {} } : null;
+      },
+      findMany: async ({ where }) => saved
+        .filter(row => row.accessMode === where.accessMode && (!where.publicationTheme || row.publicationTheme === where.publicationTheme) && !row.deletedAt)
+        .map(row => ({ ...row, category: categories.find(rule => rule.id === row.categoryId) ?? {} })),
+      create: insert,
+      update: async ({ where, data }) => { const row = saved.find(item => item.id === where.id); Object.assign(row, data); return row; },
+    },
   };
   const processor = loadTs('src/services/themed-message-processor.ts', {
     '@/lib/lead-engagement': engagement,
+    '@/lib/lead-content': leadContent,
     '@/lib/lead-display': display,
     '@/lib/lead-media': loadTs('src/lib/lead-media.ts', {}),
     './lead-media': { attachLeadPhotos: async (id, message) => { if (photoFails) throw new Error('Нет места'); attachments.push({ id, photos: message.photos }); }, attachLeadVideos: async (id, message) => { if (videoFails) throw new Error('Нет места'); videoAttachments.push({ id, videos: message.videos }); }, discardStagedPhotos: async message => discarded.push(message) },
@@ -56,7 +65,11 @@ async function harness({ theme = 'news', categories = rules, aiFails = false, se
   });
   const legacy = async () => 'legacy';
   const run = await processor.selectMessageProcessor(legacy, analyzer);
-  return { run: (text, all = false, id = '1', photos = [], photoError, photoReport) => run({ ...(typeof text === 'object' ? text : { text }), id, photos, photoError, photoReport }, 'https://max.ru/source', 'Источник', all, logs), selected: run, legacy, saved, delivered, logs, attachments, videoAttachments, discarded, analysisCount: () => analysisCount };
+  return {
+    run: (text, all = false, id = '1', photos = [], photoError, photoReport, chatUrl = 'https://max.ru/source') =>
+      run({ ...(typeof text === 'object' ? text : { text }), id, photos, photoError, photoReport }, chatUrl, 'Источник', all, logs),
+    selected: run, legacy, saved, delivered, logs, attachments, videoAttachments, discarded, analysisCount: () => analysisCount,
+  };
 }
 
 test('без темы используется тот же старый обработчик; ошибки настройки не включают другой режим', async () => {
@@ -253,4 +266,22 @@ test('Всё сохраняет исходную дату, повтор обно
   assert.deepEqual(h.attachments.at(-1).photos, photos);
   assert.equal(await h.run(publication('2026-09-26T08:00:00.000Z'), true, ''), true);
   assert.equal(h.saved.length, 2);
+});
+
+test('одна новость из разных каналов и её дополнение UPD не создают дубликаты', async () => {
+  const h = await harness({ categories: [...rules, { id: 'other', slug: 'other', active: true }] });
+  const baseBody = 'Испанский премьер Санчес уходит с поста генсека Социалистической партии страны.\nПо итогам досрочных парламентских выборов его партия проиграла оппозиции.';
+  const publishedAt = '2026-11-30T10:40:00.000Z';
+
+  assert.equal(await h.run({ text: `${baseBody}\nоткрыть новость`, engagement: { body: baseBody, publishedAt } }, true, '', [], undefined, undefined, 'https://max.ru/channel-1'), true);
+  assert.equal(await h.run({ text: `${baseBody}\nОткрыть новость`, engagement: { body: baseBody, publishedAt } }, true, '', [], undefined, undefined, 'https://max.ru/channel-2'), false);
+  assert.equal(h.saved.length, 1);
+
+  const edited = `${baseBody}\nUPD: Санчес отказался от депутатского мандата.`;
+  assert.equal(await h.run({ text: edited, engagement: { body: edited, publishedAt } }, true, '', [], undefined, undefined, 'https://max.ru/channel-1'), false);
+  assert.equal(h.saved.length, 1);
+  assert.match(h.saved[0].rawText, /UPD: Санчес отказался/);
+
+  assert.equal(await h.run({ text: edited, engagement: { body: edited, publishedAt } }, true, '', [], undefined, undefined, 'https://max.ru/channel-2'), false);
+  assert.equal(h.saved.length, 1);
 });
