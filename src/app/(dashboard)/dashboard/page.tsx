@@ -88,7 +88,7 @@ export default function DashboardPage() {
         return;
       }
       if (typeof data.newBalance === 'number') setBalance(data.newBalance);
-      setModal({ show: true, type: 'success', msg: 'Контакт успешно забран! Он теперь находится в разделе "Мои лиды".' });
+      setModal({ show: true, type: 'success', msg: `Контакт успешно забран! Он теперь находится в разделе "${presentation.myItemsLabel}".` });
       setLeads((currentLeads) => currentLeads.filter((lead) => lead.id !== leadId));
     } catch (err) {
       console.error(err);

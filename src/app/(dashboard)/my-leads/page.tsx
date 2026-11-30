@@ -6,9 +6,11 @@ import { useUser } from '@/store/useUser';
 import { Loader2, Archive } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { themePresentation } from '@/lib/application-theme';
 
 export default function MyLeadsPage() {
   const { user } = useUser();
+  const presentation = themePresentation(user?.applicationTheme);
   const searchParams = useSearchParams();
   const focusedLeadId = searchParams.get('lead');
   const [myLeads, setMyLeads] = useState<any[]>([]);
@@ -37,7 +39,7 @@ export default function MyLeadsPage() {
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
-        <h2 className="text-2xl font-black">Мои лиды</h2>
+        <h2 className="text-2xl font-black">{presentation.myItemsLabel}</h2>
         <Link 
           href="/archive" 
           className="p-2 bg-white border-2 border-black shadow-[2px_2px_0_0_#000] hover:bg-accent active:translate-y-0.5 active:shadow-none transition-all flex items-center justify-center"
@@ -57,7 +59,7 @@ export default function MyLeadsPage() {
         ) : (
           <div className="glass-panel p-10 text-center space-y-4">
             <div className="text-[#ccc] text-4xl">📦</div>
-            <p className="text-[#666] text-sm font-bold">У вас пока нет купленных лидов.<br/>Самое время найти первый заказ!</p>
+            <p className="text-[#666] text-sm font-bold">{presentation.myItemsEmpty}<br/>Откройте ленту, чтобы выбрать подходящие предложения.</p>
             <Link href="/dashboard" className="neon-button w-full mt-4 inline-block text-center">Перейти в ленту</Link>
           </div>
         )}

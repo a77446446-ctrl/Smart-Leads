@@ -144,3 +144,40 @@ test('категории изолированы по темам: смена те
   assert.deepEqual((await (await api.GET()).json()).map(item => item.name), ['Другое', 'Спорт']);
   assert.notEqual(stored.find(item => item.theme === 'news' && item.name === 'Другое').slug, stored.find(item => item.theme === 'jobs' && item.name === 'Другое').slug);
 });
+
+test('нижняя панель подставляет название вкладки по теме и рисует размытое свечение акцентного цвета', async () => {
+  const React = (await import('react')).default;
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const utilsMod = loadTs('src/lib/utils.ts', {});
+
+  for (const theme of catalog.APPLICATION_THEMES) {
+    const presentation = catalog.themePresentation(theme.id);
+    assert.ok(presentation.myItemsLabel.length > 0);
+    assert.ok(presentation.myItemsEmpty.length > 0);
+  }
+  assert.equal(catalog.themePresentation('news').myItemsLabel, 'Мои новости');
+  assert.equal(catalog.themePresentation('orders').myItemsLabel, 'Мои заказы');
+  assert.equal(catalog.themePresentation('property').myItemsLabel, 'Мои контакты');
+  assert.equal(catalog.themePresentation('commerce').myItemsLabel, 'Мои лиды');
+
+  let activeTheme = 'news';
+  const { BottomNav } = loadTs('src/components/ui/BottomNav.tsx', {
+    react: React,
+    'next/link': { __esModule: true, default: ({ href, children, ...props }) => React.createElement('a', { href, ...props }, children) },
+    'next/navigation': { usePathname: () => '/dashboard' },
+    'lucide-react': new Proxy({}, { get: () => (props) => React.createElement('svg', props) }),
+    '@/lib/utils': utilsMod,
+    '@/store/useUser': { useUser: () => ({ user: { applicationTheme: activeTheme } }) },
+    '@/lib/application-theme': catalog,
+  });
+
+  const newsHtml = renderToStaticMarkup(React.createElement(BottomNav));
+  assert.match(newsHtml, /Мои новости/);
+  assert.match(newsHtml, /blur-md/);
+  assert.match(newsHtml, /var\(--accent-rgb\)/);
+  assert.doesNotMatch(newsHtml, /\bbg-accent\b/);
+
+  activeTheme = 'property';
+  const propertyHtml = renderToStaticMarkup(React.createElement(BottomNav));
+  assert.match(propertyHtml, /Мои контакты/);
+});
