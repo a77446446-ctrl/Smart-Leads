@@ -12,6 +12,7 @@ export interface User {
   notify_enabled: boolean;
   bot_available: boolean;
   monetizationEnabled?: boolean;
+  applicationTheme?: string | null;
   created_at: string;
 }
 

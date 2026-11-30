@@ -64,3 +64,17 @@ export function brandingFromStorage(value: string | null | undefined): Branding 
   try { return parseBranding(JSON.parse(value || '{}')); }
   catch { return { ...DEFAULT_BRANDING }; }
 }
+
+/** Определяет, задал ли владелец собственное название бренда вместо стандартного. */
+export function hasCustomBrandName(brandName: string): boolean {
+  const trimmed = brandName.trim();
+  return Boolean(trimmed && trimmed !== DEFAULT_BRANDING.name);
+}
+
+/** Возвращает название бренда, либо активную тему приложения, если бренд оставлен стандартным. */
+export function resolveDisplayBrandName(brandName: string, themeName?: string | null): string {
+  if (hasCustomBrandName(brandName)) return brandName.trim();
+  const normalizedTheme = themeName?.trim();
+  if (normalizedTheme) return normalizedTheme;
+  return brandName.trim() || DEFAULT_BRANDING.name;
+}

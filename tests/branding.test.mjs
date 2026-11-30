@@ -108,3 +108,46 @@ test('JSON ограничен реальными байтами, включая 
   await assert.rejects(readBoundedJson(new Request('https://example.org', { method: 'POST', body: stream, duplex: 'half' })), RangeError);
   await assert.rejects(readBoundedJson(new Request('https://example.org', { method: 'POST', body: '{' })));
 });
+
+test('шапка ленты и подвал показывают тему при нейтральном бренде и кастомный бренд после настройки', async () => {
+  const React = (await import('react')).default;
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const brandingMod = await import('../src/lib/branding.ts');
+  const utilsMod = loadTs('src/lib/utils.ts', {});
+  let activeBrand = { ...DEFAULT_BRANDING };
+  let activeTheme = 'Работа';
+  const providerStub = {
+    useBranding: () => activeBrand,
+    useThemeName: () => activeTheme,
+    useDisplayBrandName: () => brandingMod.resolveDisplayBrandName(activeBrand.name, activeTheme),
+  };
+  const { Logo } = loadTs('src/components/Logo.tsx', {
+    react: React,
+    '@/lib/branding': brandingMod,
+    '@/lib/utils': utilsMod,
+    '@/components/BrandingProvider': providerStub,
+  });
+  const { LegalFooter } = loadTs('src/components/legal/LegalFooter.tsx', {
+    react: React,
+    'next/link': { __esModule: true, default: ({ href, children, ...props }) => React.createElement('a', { href, ...props }, children) },
+    '@/components/BrandingProvider': providerStub,
+  });
+
+  assert.equal(brandingMod.resolveDisplayBrandName(DEFAULT_BRANDING.name, 'Новости'), 'Новости');
+  assert.equal(brandingMod.resolveDisplayBrandName('Чат работы', 'Работа'), 'Чат работы');
+
+  const neutralHtml = renderToStaticMarkup(React.createElement(Logo));
+  assert.match(neutralHtml, /\/brand-mark\.svg/);
+  assert.match(neutralHtml, /text-black\/35/);
+  assert.match(neutralHtml, />Работа</);
+  const neutralFooter = renderToStaticMarkup(React.createElement(LegalFooter));
+  assert.match(neutralFooter, />© \d{4} Работа</);
+
+  activeBrand = { ...DEFAULT_BRANDING, name: 'Чат работы', logoUrl: '/api/uploads/img_logo' };
+  const customHtml = renderToStaticMarkup(React.createElement(Logo));
+  assert.match(customHtml, /\/api\/uploads\/img_logo/);
+  assert.doesNotMatch(customHtml, /text-black\/35/);
+  assert.match(customHtml, />Чат работы</);
+  const customFooter = renderToStaticMarkup(React.createElement(LegalFooter));
+  assert.match(customFooter, />© \d{4} Чат работы</);
+});

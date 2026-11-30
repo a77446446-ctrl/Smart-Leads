@@ -1,5 +1,5 @@
 'use client';
-import { useBranding } from '@/components/BrandingProvider';
+import { useDisplayBrandName } from '@/components/BrandingProvider';
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -10,7 +10,7 @@ import { useUser } from '@/store/useUser';
 import { Settings, LogOut, Award, History, TrendingUp } from 'lucide-react';
 
 export default function ProfilePage() {
-  const brand = useBranding();
+  const displayBrandName = useDisplayBrandName();
   const router = useRouter();
   const { user, logout, setNotifyEnabled } = useUser();
   const [savingNotifications, setSavingNotifications] = useState(false);
@@ -229,7 +229,7 @@ export default function ProfilePage() {
 
 
       <div className="text-center text-[10px] text-[#999] uppercase font-bold tracking-widest pt-10">
-        {brand.name}
+        {displayBrandName}
       </div>
     </div>
   );

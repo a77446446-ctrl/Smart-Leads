@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useUser } from '@/store/useUser';
 import type { User } from '@/types';
 import { Logo } from '@/components/Logo';
-import { useBranding } from '@/components/BrandingProvider';
+import { useBranding, useDisplayBrandName } from '@/components/BrandingProvider';
 function startDestination(initData?: string): string {
   const startParam = initData ? new URLSearchParams(initData).get('start_param') : null;
   const fallbackParam = typeof window === 'undefined'
@@ -28,6 +28,7 @@ async function destinationAfterLegal(user: User, destination: string): Promise<s
 }
 export default function LoginPage() {
   const brand = useBranding();
+  const displayBrandName = useDisplayBrandName();
   const router = useRouter();
   const setUser = useUser((state) => state.setUser);
   const [loading, setLoading] = useState(false);
@@ -125,7 +126,7 @@ export default function LoginPage() {
 
       <div className="w-full max-w-sm space-y-4 pb-6 relative z-10">
         <div className="bg-white border-2 border-black p-6 space-y-4">
-          <h1 className="text-black font-black text-lg uppercase tracking-tight leading-tight">{brand.heroImageUrl ? brand.tagline : brand.name}</h1>
+          <h1 className="text-black font-black text-lg uppercase tracking-tight leading-tight">{brand.heroImageUrl ? brand.tagline : displayBrandName}</h1>
           <p className="text-[#555] text-sm font-medium leading-relaxed">
             {brand.description}
           </p>
@@ -188,7 +189,7 @@ export default function LoginPage() {
         )}
 
         <div className="pt-2 text-center text-[10px] font-black uppercase tracking-widest text-zinc-400">
-          {brand.name} &copy; {new Date().getFullYear()}
+          {displayBrandName} &copy; {new Date().getFullYear()}
         </div>
       </div>
     </div>

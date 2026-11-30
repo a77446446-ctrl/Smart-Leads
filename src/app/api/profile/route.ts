@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthenticationError, requireCurrentUser, serializeCurrentUser } from '@/lib/auth/current-user';
+import { APPLICATION_THEME_SETTING_KEY, isApplicationThemeId } from '@/lib/application-theme';
 import { buildMaxBotLink } from '@/lib/max-bot';
 import { prisma } from '@/lib/prisma';
 
@@ -8,9 +9,15 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     const user = serializeCurrentUser(await requireCurrentUser());
-    const monetizationSetting = await prisma.setting.findUnique({ where: { key: 'maks_monetization_enabled' } });
-    const monetizationEnabled = monetizationSetting?.value !== 'false';
-    return NextResponse.json({ ...user, monetizationEnabled });
+    const settings = await prisma.setting.findMany({
+      where: { key: { in: ['maks_monetization_enabled', APPLICATION_THEME_SETTING_KEY] } },
+      select: { key: true, value: true },
+    });
+    const map = new Map(settings.map((item) => [item.key, item.value]));
+    const monetizationEnabled = map.get('maks_monetization_enabled') !== 'false';
+    const rawTheme = map.get(APPLICATION_THEME_SETTING_KEY);
+    const applicationTheme = isApplicationThemeId(rawTheme) ? rawTheme : null;
+    return NextResponse.json({ ...user, monetizationEnabled, applicationTheme });
   } catch (error) {
     if (error instanceof AuthenticationError) {
       return NextResponse.json({ error: error.message }, { status: 401 });

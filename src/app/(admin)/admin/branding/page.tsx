@@ -5,7 +5,7 @@ import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { BrandingProvider, useBranding } from '@/components/BrandingProvider';
 import { Logo } from '@/components/Logo';
-import { parseBranding, type Branding } from '@/lib/branding';
+import { DEFAULT_BRANDING, parseBranding, type Branding } from '@/lib/branding';
 
 const fields: Array<{ key: keyof Branding; label: string; max: number }> = [
   { key: 'name', label: 'Название продукта', max: 60 },
@@ -93,6 +93,16 @@ export default function BrandingPage() {
               maxLength={field.max} required={['name', 'tagline', 'description'].includes(field.key)}
               value={draft[field.key]} onChange={event => { setDraft({ ...draft, [field.key]: event.target.value }); setMessage(''); }}
               className="mt-2 block w-full rounded-lg border border-zinc-600 bg-zinc-900 px-4 py-3 text-white focus:outline-accent" />
+            {field.key === 'name' && (
+              <span className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs font-normal text-zinc-400">
+                <span>Если оставить стандартное название и не загружать логотип, в шапке ленты отобразится нейтральный знак приложения и полупрозрачное название текущей темы.</span>
+                {draft.name.trim() !== DEFAULT_BRANDING.name && (
+                  <button type="button" onClick={() => { setDraft({ ...draft, name: DEFAULT_BRANDING.name }); setMessage(''); }} className="text-accent underline">
+                    Сбросить к теме по умолчанию
+                  </button>
+                )}
+              </span>
+            )}
           </label>)}
           <label className="block text-sm font-bold">Акцентный цвет
             <input type="color" value={draft.accent} onChange={event => setDraft({ ...draft, accent: event.target.value })} className="mt-2 block h-12 w-24 cursor-pointer" />
