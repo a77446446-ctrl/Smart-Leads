@@ -20,7 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
     metadataBase,
     title: displayName + ' — ' + brand.tagline,
     description: brand.description,
-    icons: { icon: brand.logoUrl || '/brand-mark.svg' },
+    icons: { icon: brand.logoUrl || '/brand-mark.png' },
     openGraph: { title: displayName, description: brand.description, siteName: displayName, locale: 'ru_RU', type: 'website' },
     twitter: { card: 'summary', title: displayName, description: brand.description },
   };

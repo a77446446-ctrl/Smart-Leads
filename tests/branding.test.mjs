@@ -133,8 +133,9 @@ test('шапка ленты и подвал показывают Smart Leads п�
 
 
   const neutralHtml = renderToStaticMarkup(React.createElement(Logo));
-  assert.match(neutralHtml, /\/brand-mark\.svg/);
-  assert.match(neutralHtml, />Smart Leads</);
+  assert.match(neutralHtml, /\/brand-mark\.png/);
+  assert.match(neutralHtml, /\/brand-wordmark\.png/);
+  assert.match(neutralHtml, /alt="Smart Leads"/);
   const neutralFooter = renderToStaticMarkup(React.createElement(LegalFooter));
   assert.match(neutralFooter, />© \d{4} Smart Leads</);
 

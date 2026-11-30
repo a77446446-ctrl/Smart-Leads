@@ -89,7 +89,7 @@ export default function AdminLayout({
     <div className="flex min-h-screen min-w-0 bg-zinc-950 text-white">
       <aside className="hidden w-64 shrink-0 flex-col gap-8 rounded-br-2xl rounded-tr-2xl border-r border-zinc-800 bg-zinc-900 p-6 lg:flex">
         <div>
-          <div className="flex items-center overflow-hidden rounded-none border border-zinc-700 w-fit font-bold mt-2">
+          <div className="flex items-center overflow-hidden rounded-none border border-zinc-700 bg-white text-black w-fit font-bold mt-2">
             <Logo size="sm" className="p-2" />
           </div>
           <p className="mt-3 text-[9px] font-bold uppercase tracking-widest text-zinc-500">Управление</p>
@@ -100,7 +100,7 @@ export default function AdminLayout({
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-40 flex min-h-16 items-center justify-between border-b border-zinc-800 bg-zinc-950/95 px-4 backdrop-blur lg:hidden">
-          <div className="flex items-center overflow-hidden rounded-none border border-zinc-700 w-fit font-bold">
+          <div className="flex items-center overflow-hidden rounded-none border border-zinc-700 bg-white text-black w-fit font-bold">
             <Logo size="sm" className="p-2" />
           </div>
           <button
@@ -130,7 +130,7 @@ export default function AdminLayout({
           <aside className="absolute inset-y-0 right-0 flex w-[min(86vw,22rem)] flex-col gap-4 sm:p-6 overflow-y-auto border-l border-zinc-700 bg-zinc-900 p-5 shadow-2xl">
             <div className="flex items-center justify-between">
               <div>
-                <div className="flex items-center overflow-hidden rounded-none border border-zinc-700 w-fit font-bold mt-2">
+                <div className="flex items-center overflow-hidden rounded-none border border-zinc-700 bg-white text-black w-fit font-bold mt-2">
                   <Logo size="sm" className="p-2" />
                 </div>
                 <p className="mt-3 text-[9px] font-bold uppercase tracking-widest text-zinc-500">Управление</p>
