@@ -18,8 +18,6 @@ import {
   RefreshCw,
   CheckCircle2,
   AlertCircle,
-  Zap,
-  Key,
   MessageSquare,
   HelpCircle,
   Info,
@@ -38,7 +36,9 @@ import {
   Unlock
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { DeepSeekSettings } from './DeepSeekSettings';
 import { PositionApiSettings } from './PositionApiSettings';
+import { SECRET_MASK } from '@/lib/security/secret-mask';
 import { AI_ENABLED_KEY, AI_PROVIDER_KEY, AI_PROVIDERS, isAiProvider } from '@/lib/ai-analysis-settings';
 
 interface Setting {
@@ -139,37 +139,7 @@ export default function SettingsPage() {
 
   useEffect(() => () => authAbortRef.current?.abort(), []);
 
-  // AI Verification State
-  const [verifyingAi, setVerifyingAi] = useState(false);
-  const [aiStatus, setAiStatus] = useState<'idle' | 'success' | 'error'>('idle');
-  const [aiErrorMsg, setAiErrorMsg] = useState('');
   const [aiSelectionDirty, setAiSelectionDirty] = useState(false);
-
-  const handleVerifyAiKey = async () => {
-    const key = settings['maks_ai_api_key'];
-    if (!key) return;
-    setVerifyingAi(true);
-    setAiStatus('idle');
-    try {
-      const res = await fetch('/api/admin/settings/verify-ai', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey: key })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setAiStatus('success');
-      } else {
-        setAiStatus('error');
-        setAiErrorMsg(data.message);
-      }
-    } catch (e: any) {
-      setAiStatus('error');
-      setAiErrorMsg(e.message);
-    } finally {
-      setVerifyingAi(false);
-    }
-  };
 
   // Proxy state (Split)
   const [proxyProtocol, setProxyProtocol] = useState<'http://' | 'socks5://'>('http://');
@@ -482,7 +452,6 @@ export default function SettingsPage() {
       const saveKey = (key: string, value: string) => { batch.push({ key, value }); };
 
       await saveKey('maks_main_channel', settings['maks_main_channel'] || '');
-      await saveKey('maks_ai_api_key', settings['maks_ai_api_key'] || '');
       await saveKey(AI_ENABLED_KEY, settings[AI_ENABLED_KEY] || 'false');
       const provider = settings[AI_PROVIDER_KEY];
       if (isAiProvider(provider)) await saveKey(AI_PROVIDER_KEY, provider);
@@ -1131,59 +1100,14 @@ export default function SettingsPage() {
                   {aiEnabled ? 'ИИ определяет рубрику и город. «Целевые» также учитывают оценку и спам.' : 'В обоих режимах действуют локальные правила.'}
                 </p>
                 {aiSelectionDirty && <p className="text-xs text-amber-300" role="status">Сохраните общие настройки, чтобы применить выбор ИИ.</p>}
-                {aiEnabled && aiProvider === 'deepseek' && (
-                  <div className="space-y-2">
-                    <label htmlFor="deepseek-api-key" className="block text-xs text-zinc-300">API-ключ ИИ DeepSeek</label>
-                    <div className="flex gap-2">
-                      <div className="relative flex-1">
-                        <Key className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500" size={12} />
-                        <input
-                          id="deepseek-api-key"
-                          type="password"
-                          autoComplete="new-password"
-                          value={settings['maks_ai_api_key'] || ''}
-                          onChange={(e) => {
-                            setSettings({ ...settings, maks_ai_api_key: e.target.value });
-                            setHasUnsavedChanges(true);
-                            setAiStatus('idle');
-                          }}
-                          placeholder="sk-..." 
-                          className={cn(
-                            inputClasses,
-                            aiStatus === 'success' ? "border-green-500 focus:ring-green-500" :
-                            aiStatus === 'error' ? "border-red-500 focus:ring-red-500" :
-                            ""
-                          )}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleVerifyAiKey}
-                        disabled={verifyingAi || !settings['maks_ai_api_key']}
-                        className={cn(
-                          "px-4 text-[9px] font-bold uppercase transition-all flex items-center justify-center gap-2 border border-zinc-700 rounded-lg shrink-0",
-                          verifyingAi ? "bg-zinc-800 text-zinc-500 cursor-not-allowed" :
-                          aiStatus === 'success' ? "bg-green-100 text-green-700 hover:bg-green-200 border-green-500" :
-                          aiStatus === 'error' ? "bg-red-100 text-red-700 hover:bg-red-200 border-red-500" :
-                          "bg-zinc-950 text-white hover:bg-zinc-800"
-                        )}
-                      >
-                        {verifyingAi ? <Loader2 className="animate-spin" size={14} /> : 
-                         aiStatus === 'success' ? <CheckCircle2 size={14} /> : 
-                         aiStatus === 'error' ? <AlertCircle size={14} /> : 
-                         <Zap size={14} />}
-                        <span>{verifyingAi ? 'Проверка...' : 'Проверить'}</span>
-                      </button>
-                    </div>
-                    {aiStatus === 'error' && (
-                      <p className="text-[10px] text-red-500 mt-2 px-1">{aiErrorMsg}</p>
-                    )}
-                    {aiStatus === 'success' && (
-                      <p role="status" className="text-xs text-green-400">Ключ DeepSeek подтверждён.</p>
-                    )}
-                  </div>
-                )}
             </div>
+
+            {aiEnabled && aiProvider === 'deepseek' && (
+              <DeepSeekSettings
+                saved={settings['maks_ai_api_key'] === SECRET_MASK}
+                onKeySaved={() => setSettings(current => ({ ...current, maks_ai_api_key: SECRET_MASK }))}
+              />
+            )}
             
             {aiEnabled && aiProvider === 'position-api' && (
               <PositionApiSettings parserRunning={parserRunning} lastParserRun={lastParserRun} providerSaved={!aiSelectionDirty} />

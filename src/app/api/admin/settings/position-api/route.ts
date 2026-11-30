@@ -110,11 +110,21 @@ export async function POST(request: NextRequest) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return json({ error: 'Некорректный запрос.' }, 400);
   }
-  if (body.action !== 'connect' && body.action !== 'connect-with-model' && body.action !== 'save-model' && body.action !== 'test-model') {
+  if (body.action !== 'connect' && body.action !== 'connect-with-model' && body.action !== 'save-model' && body.action !== 'test-model' && body.action !== 'reveal') {
     return json({ error: 'Неизвестное действие.' }, 400);
   }
 
   try {
+    if (body.action === 'reveal') {
+      const current = await prisma.setting.findUnique({ where: setting, select: { value: true } });
+      if (!current) return json({ error: 'API-ключ PositionAPI ещё не сохранён.' }, 404);
+      try {
+        return json({ apiKey: decryptPositionApiConfig(current.value).apiKey });
+      } catch {
+        return json({ error: 'Сохранённый ключ не удалось открыть. Введите ключ повторно.' }, 409);
+      }
+    }
+
     if (body.action === 'connect' || body.action === 'connect-with-model') {
       const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : null;
       if (!isPositionApiKey(apiKey)) return json({ error: 'Введите API-ключ PositionAPI.' }, 400);

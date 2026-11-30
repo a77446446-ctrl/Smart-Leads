@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { PositionApiBalance } from '@/lib/position-api';
+import { AiApiKeyField } from './AiApiKeyField';
 
 const endpoint = '/api/admin/settings/position-api';
 const inputClass = 'min-w-0 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder:text-zinc-500';
@@ -189,38 +190,27 @@ export function PositionApiSettings({ parserRunning, lastParserRun, providerSave
         )}
       </div>
 
-      <label htmlFor="position-api-key" className="block text-xs text-zinc-300">API-ключ PositionAPI</label>
-      <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
-        <input
-          id="position-api-key"
-          type="password"
-          className={inputClass}
-          value={apiKey}
-          onChange={(event) => {
-            setApiKey(event.target.value);
-            if (!event.target.value.trim() && manualModel) {
-              setManualModelAllowed(false);
-              setModel(settings?.model ?? '');
-            }
-            setError('');
-            setStatus('');
-          }}
-          autoComplete="new-password"
-          spellCheck={false}
-          maxLength={512}
-          placeholder={settings?.configured ? '••••••••••••' : 'sk-…'}
-          disabled={disabled}
-        />
-        <button
-          type="button"
-          className={buttonClass}
-          disabled={disabled || !hasNewKey}
-          onClick={() => void submit(testsNewKey ? 'connect-with-model' : 'connect')}
-        >
-          {action === 'connect' || action === 'connect-with-model' ? 'Проверяем…'
-            : testsNewKey ? 'Проверить модель и сохранить ключ' : 'Проверить и сохранить'}
-        </button>
-      </div>
+      <AiApiKeyField
+        id="position-api-key"
+        label="API-ключ PositionAPI"
+        endpoint={endpoint}
+        value={apiKey}
+        saved={Boolean(configured)}
+        savedKeyUnreadable={settings?.keyUnreadable}
+        disabled={disabled}
+        checking={action === 'connect' || action === 'connect-with-model'}
+        canVerify={hasNewKey}
+        onChange={value => {
+          setApiKey(value);
+          if (!value.trim() && manualModel) {
+            setManualModelAllowed(false);
+            setModel(settings?.model ?? '');
+          }
+          setError('');
+          setStatus('');
+        }}
+        onVerify={() => void submit(testsNewKey ? 'connect-with-model' : 'connect')}
+      />
 
       {settings?.configured && !hasNewKey && <p className="text-xs text-zinc-400">Чтобы заменить ключ, вставьте новый в это поле.</p>}
       {testsNewKey && <p className="text-xs text-zinc-400">Для проверки отправится короткий запрос к модели. PositionAPI может списать токены.</p>}

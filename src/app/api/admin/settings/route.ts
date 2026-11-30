@@ -45,7 +45,7 @@ export async function GET(request?: NextRequest) {
     const displaySettings = settings.filter((setting) => setting.key !== 'maks_active_target_chats' && setting.key !== APPLICATION_THEME_SETTING_KEY && !isInstanceSettingKey(setting.key));
     if (activeTargetChats) displaySettings.push(activeTargetChats);
     return NextResponse.json(displaySettings.map((setting) =>
-      isSecretSettingKey(setting.key) ? { ...setting, value: SECRET_MASK } : setting,
+      isSecretSettingKey(setting.key) ? { ...setting, value: setting.value.trim() ? SECRET_MASK : '' } : setting,
     ), { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('[НАСТРОЙКИ] Ошибка чтения из базы:', error);

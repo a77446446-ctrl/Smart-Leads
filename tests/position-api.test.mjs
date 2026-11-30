@@ -86,14 +86,20 @@ test('администратор подключает PositionAPI, сохран�
   denied = true;
   assert.equal((await route.GET()).status, 403);
   assert.equal((await post({ action: 'connect', apiKey })).status, 403);
+  assert.equal((await post({ action: 'reveal' })).status, 403);
   denied = false;
   assert.equal((await post({ action: 'connect', apiKey }, 'https://other.example')).status, 403);
+  assert.equal((await post({ action: 'reveal' }, 'https://other.example')).status, 403);
+  assert.equal((await post({ action: 'reveal' })).status, 404);
   assert.equal((await post({ action: 'connect', apiKey: 'x'.repeat(4096) })).status, 400);
   assert.equal(settings.size, 0);
 
   const connection = await post({ action: 'connect', apiKey });
   assert.equal(connection.status, 200);
   assert.deepEqual(await connection.json(), { configured: true, model: null, models: [model], balance });
+  const revealed = await post({ action: 'reveal' });
+  assert.equal(revealed.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await revealed.json(), { apiKey });
   assert.equal((await post({ action: 'test-model', model })).status, 409);
   assert.equal((await post({ action: 'save-model', model: 'несуществующая' })).status, 400);
   assert.equal((await post({ action: 'save-model', model: 'different-model' })).status, 422);
