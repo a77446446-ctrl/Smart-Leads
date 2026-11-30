@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { LeadCard } from '@/components/cards/LeadCard';
 import { useUser } from '@/store/useUser';
-import { Search, Filter, Loader2 } from 'lucide-react';
+import { Search, RefreshCw, Loader2 } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { isApplicationThemeId, themePresentation, type ApplicationThemeId } from '@/lib/application-theme';
 import { knownLeadCity } from '@/lib/lead-location';
@@ -15,7 +15,7 @@ export default function DashboardPage() {
   const router = useRouter();
   const focusedLeadId = searchParams.get('lead');
   const [leads, setLeads] = useState<any[]>([]);
-  const [theme, setTheme] = useState<ApplicationThemeId | null>(null);
+  const [theme, setTheme] = useState<ApplicationThemeId | null>(isApplicationThemeId(user?.applicationTheme) ? user.applicationTheme : null);
   const presentation = themePresentation(theme);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -201,7 +201,7 @@ export default function DashboardPage() {
         <div className="flex justify-between items-center px-1">
           <h2 className="text-sm font-black text-black/50 uppercase tracking-widest">{theme ? presentation.feedTitle : 'Свежие лиды'}</h2>
           <button onClick={() => fetchLeads(true)} disabled={loading} className="text-black text-xs font-black flex items-center gap-1 hover:text-black/70 transition-colors disabled:opacity-50">
-            <Filter size={14} />
+            <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
             {theme ? presentation.refreshLabel : 'Обновить'}
           </button>
         </div>

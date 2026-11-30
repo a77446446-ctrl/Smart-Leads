@@ -75,6 +75,22 @@ export function buildCategorySlug(name: string, theme: ApplicationThemeId | null
   return theme ? `${theme}-${base}`.slice(0, 90) : base.slice(0, 90);
 }
 
+const otherCategoryNames: Record<ApplicationThemeId, string> = {
+  news: 'Разное',
+  jobs: 'Другие вакансии',
+  orders: 'Другие заказы',
+  property: 'Другие объявления',
+  goods: 'Другие товары',
+  commerce: 'Другие предложения',
+  services: 'Другие услуги',
+  events: 'Другие события',
+  free: 'Разное',
+};
+
+export function otherCategoryName(theme: ApplicationThemeId | null): string {
+  return theme ? otherCategoryNames[theme] : 'Другое';
+}
+
 export function buildOtherCategorySlug(theme: ApplicationThemeId | null): string {
   return theme ? `other-${theme}` : 'other';
 }

@@ -366,3 +366,14 @@ model PaymentOrder {
   @@index([status, createdAt])
   @@index([userId, createdAt])
 }
+
+model LeadDeletion {
+  id           String    @id
+  title        String
+  categoryName String
+  reason       String
+  hiddenAt     DateTime
+  removedAt    DateTime?
+
+  @@index([hiddenAt, id])
+}

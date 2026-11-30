@@ -1,13 +1,12 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { getLegalConfig } from '@/lib/legal';
-import { resolveDisplayBrandName } from '@/lib/branding';
-import { getActiveThemeName, getBranding } from '@/lib/branding-server';
+import { getBranding } from '@/lib/branding-server';
 
 export async function LegalPage({ title, children }: { title: string; children: ReactNode }) {
   const config = getLegalConfig();
-  const [brand, themeName] = await Promise.all([getBranding(), getActiveThemeName()]);
-  const displayBrandName = resolveDisplayBrandName(brand.name, themeName);
+  const brand = await getBranding();
+  const displayBrandName = brand.name;
   return (
     <main className="min-h-screen bg-[#efefef] px-5 py-10 text-black">
       <article className="mx-auto max-w-3xl border border-black bg-white p-6 shadow-[6px_6px_0_0_#000] sm:p-10">

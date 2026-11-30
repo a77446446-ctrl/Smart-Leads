@@ -16,6 +16,7 @@ const rules = [
 ];
 async function harness({ theme = 'news', categories = rules, aiFails = false, settingFails = false, writeFails = false, race = false, photoFails = false, videoFails = false, seen = false, analyzer, existing = [] } = {}) {
   const saved = [...existing];
+  const fallbackCategories = new Map();
   const attachments = [];
   const videoAttachments = [];
   const discarded = [];
@@ -30,7 +31,11 @@ async function harness({ theme = 'news', categories = rules, aiFails = false, se
   const prisma = {
     parserSeenMessage: { findUnique: async () => seen ? { fingerprint: 'seen' } : null },
     setting: { findUnique: async () => { if (settingFails) throw new Error('Ошибка настроек'); return theme === null ? null : { value: theme }; } },
-    category: { findMany: async () => categories.filter(c => c.active), upsert: async () => categories.find(c => c.slug === 'other') ?? ({ id: 'other', slug: 'other', leadPrice: 50 }) },
+    category: { findMany: async () => categories.filter(c => c.active), upsert: async ({ where, create }) => {
+      const row = categories.find(c => c.slug === 'other') ?? fallbackCategories.get(where.slug) ?? { id: 'other', ...create };
+      fallbackCategories.set(where.slug, row);
+      return row;
+    } },
     lead: {
       findFirst: async ({ where }) => {
         const row = saved.find(row => row.accessMode === where.accessMode && (!where.publicationTheme || row.publicationTheme === where.publicationTheme)
@@ -73,7 +78,7 @@ async function harness({ theme = 'news', categories = rules, aiFails = false, se
   return {
     run: (text, all = false, id = '1', photos = [], photoError, photoReport, chatUrl = 'https://max.ru/source') =>
       run({ ...(typeof text === 'object' ? text : { text }), id, photos, photoError, photoReport }, chatUrl, 'Источник', all, logs),
-    selected: run, legacy, saved, delivered, logs, attachments, videoAttachments, discarded, analysisCount: () => analysisCount,
+    selected: run, legacy, saved, fallbackCategories, delivered, logs, attachments, videoAttachments, discarded, analysisCount: () => analysisCount,
   };
 }
 
@@ -139,19 +144,24 @@ test('целевой повторный разбор создаёт темати
   assert.equal(h.saved.length, 2);
 });
 
-test('всё сохраняет несовпавший текст в Другое и переживает ошибку анализа', async () => {
+test('новости без совпадений используют одну рубрику «Разное» даже при ошибке анализа', async () => {
   const h = await harness({ aiFails: true });
   assert.equal(await h.run('Погода на завтра', true), true);
   assert.equal(h.saved[0].categoryId, 'other');
   assert.equal(h.saved[0].city, 'Не указан');
   assert.equal(h.saved[0].price, 0);
   assert.equal(await h.run('Сообщение удалено', true, '2'), false);
+  assert.equal(await h.run('Открылась городская библиотека', true, '3'), true);
+  assert.equal(h.saved[1].categoryId, h.saved[0].categoryId);
+  assert.equal(h.fallbackCategories.size, 1);
+  assert.equal(h.fallbackCategories.get('other-news').name, 'Разное');
 });
 
-test('новости, события и отдам даром принимают совпадения при недоступном ИИ', async () => {
+test('сбой всех проверок пропускает целевой пост и сохраняет публикацию в режиме «Всё»', async () => {
   for (const theme of ['news', 'events', 'free']) {
     const h = await harness({ theme, aiFails: true });
-    assert.equal(await h.run('Футбол'), true);
+    assert.equal(await h.run('Футбол'), false);
+    assert.equal(await h.run('Футбол', true), true);
     assert.equal(h.saved[0].accessMode, 'PUBLIC');
   }
 });
@@ -289,4 +299,63 @@ test('одна новость из разных каналов и её допо�
 
   assert.equal(await h.run({ text: edited, engagement: { body: edited, publishedAt } }, true, '', [], undefined, undefined, 'https://max.ru/channel-2'), false);
   assert.equal(h.saved.length, 1);
+});
+
+test('новостные рубрики различают дипломатию, решение суда и премьеру шоу', async () => {
+  const cases = [
+    ['Путин поговорил по телефону с Пашиняном', 'politics'],
+    ['Суд снял арест с имущества блогера Лерчек', 'law'],
+    ['Лерчек представила новое шоу', 'culture'],
+  ];
+  const categories = [
+    { id: 'politics', slug: 'politics', plusKeywords: 'президент', active: true },
+    { id: 'law', slug: 'law', plusKeywords: 'суд', active: true },
+    { id: 'culture', slug: 'culture', plusKeywords: 'блогер, новое шоу', active: true },
+  ];
+  const calls = [];
+  const analyzer = { enabled: true, processLead: async (text, all, localOnly) => {
+    calls.push(localOnly);
+    return { analyzedByAi: !localOnly, category: cases.find(([title]) => title === text)[1], categoryMatched: true, score: 90 };
+  } };
+  const h = await harness({ categories, analyzer });
+  for (const [title, expected] of cases) {
+    assert.equal(await h.run(title, true, expected), true);
+    assert.equal(h.saved.at(-1).categoryId, expected);
+  }
+  assert.deepEqual(calls, [false, false, true]);
+});
+
+test('без ИИ равный результат у двух рубрик даёт резерв во «Всё» и пропуск в «Целевых»', async () => {
+  const categories = ['a', 'b'].map(id => ({ id, slug: id, active: true, plusKeywords: 'форум' }));
+  const h = await harness({ categories });
+  assert.equal(await h.run('Городской форум', false), false);
+  assert.equal(await h.run('Городской форум', true), true);
+  assert.equal(h.saved[0].categoryId, 'other');
+});
+
+test('при сбое модели целевой отбор допускает только уверенную фразу после локальных проверок', async () => {
+  const analyzer = { enabled: true, processLead: async () => ({ score: 80, isSpam: false }) };
+  const categories = [{ id: 'festival', slug: 'festival', plusKeywords: 'городской фестиваль, концерт', active: true }];
+  const h = await harness({ categories, analyzer });
+  assert.equal(await h.run('Концерт состоится завтра', false, 'weak'), false);
+  assert.equal(await h.run('Городской фестиваль состоится завтра', false, 'strong'), true);
+  assert.equal(h.saved[0].categoryId, 'festival');
+});
+
+test('во всех девяти темах «Всё» и «Целевые» работают с включённым и выключенным ИИ', async () => {
+  const { APPLICATION_THEMES } = await import('../src/lib/application-theme.ts');
+  for (const { id: theme } of APPLICATION_THEMES) {
+    const categories = [{ id: 'rubric', slug: 'rubric', active: true, plusKeywords: 'выставка' }];
+    for (const enabled of [false, true]) {
+      const analyzer = { enabled, processLead: async () => ({
+        analyzedByAi: enabled, category: 'rubric', categoryMatched: true, isSpam: false, score: 90,
+      }) };
+      const h = await harness({ theme, categories, analyzer });
+      const contact = ' +79991234567';
+      assert.equal(await h.run('Открылась выставка в центре города' + contact, false, 'local'), true, theme);
+      assert.equal(await h.run('Приглашаем на экспозицию' + contact, false, 'semantic'), enabled, theme);
+      assert.equal(await h.run('Открывается экспозиция завтра' + contact, true, 'all'), true, theme);
+      assert.equal(h.saved.at(-1).categoryId, enabled ? 'rubric' : 'other', theme);
+    }
+  }
 });

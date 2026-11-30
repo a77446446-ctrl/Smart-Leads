@@ -98,6 +98,10 @@ export function canonicalPublicationText(rawText: string): string {
 export function areEquivalentPublications(firstRawText: string, secondRawText: string): boolean {
   const first = canonicalPublicationText(firstRawText);
   const second = canonicalPublicationText(secondRawText);
+  return equivalentCanonicalTexts(first, second);
+}
+
+function equivalentCanonicalTexts(first: string, second: string): boolean {
   if (!first || !second) return false;
   if (first === second) return true;
   const [shorter, longer] = first.length <= second.length ? [first, second] : [second, first];
@@ -143,27 +147,27 @@ function shouldReplacePublicCard(current: UniqueLeadCandidate, incoming: UniqueL
 /** Старые записи остаются в БД вместе с покупками; в списке показываем одну копию. */
 export function uniqueLeadCards<T extends UniqueLeadCandidate>(leads: T[]): T[] {
   const positions = new Map<string, number>();
-  const publicEntries: { index: number; lead: T }[] = [];
+  const publicEntries: { index: number; lead: T; canonical: string }[] = [];
   const visible: T[] = [];
   for (const lead of leads) {
     if (!cleanLeadText(lead.rawText)) { visible.push(lead); continue; }
     if (lead.accessMode === 'PUBLIC') {
       const canonical = canonicalPublicationText(lead.rawText);
-      const match = publicEntries.find(({ lead: existing }) =>
+      const match = publicEntries.find(({ lead: existing, canonical: previous }) =>
         withinSamePublicationWindow(lead, existing)
-        && ((canonical && canonical === canonicalPublicationText(existing.rawText))
-          || areEquivalentPublications(lead.rawText, existing.rawText)),
+        && equivalentCanonicalTexts(canonical, previous),
       );
       if (!match) {
         const index = visible.length;
         visible.push(lead);
-        publicEntries.push({ index, lead });
+        publicEntries.push({ index, lead, canonical });
       } else if (shouldReplacePublicCard(visible[match.index], lead)) {
         const merged = !(lead.media?.length) && visible[match.index].media?.length
           ? { ...lead, media: visible[match.index].media }
           : lead;
         visible[match.index] = merged;
         match.lead = merged;
+        match.canonical = canonical;
       }
       continue;
     }

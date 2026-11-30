@@ -10,6 +10,7 @@ export type LeadCategoryMatch = {
   matched: boolean;
   score: number;
   matchedKeywords: string[];
+  strongHeadlineMatch?: boolean;
 };
 
 type RankedCategory = LeadCategoryMatch & {
@@ -53,6 +54,7 @@ export function categoriesAllowedForLead<T extends LeadCategoryRule>(text: strin
 export function classifyLeadCategory(
   text: string,
   categories: LeadCategoryRule[],
+  themed = false,
 ): LeadCategoryMatch {
   const normalizedText = normalizeCategoryText(text);
   if (!normalizedText) {
@@ -87,10 +89,15 @@ export function classifyLeadCategory(
   );
 
   const winner = ranked[0];
-  if (!winner) {
+  const second = ranked[1];
+  const tied = second && winner.score === second.score && winner.matchedKeywords.length === second.matchedKeywords.length && winner.matchedCharacters === second.matchedCharacters;
+  if (!winner || (themed && tied)) {
     return { categorySlug: 'other', matched: false, score: 0, matchedKeywords: [] };
   }
   return {
+    ...(themed ? { strongHeadlineMatch: ranked.length === 1 && winner.matchedKeywords.some(keyword =>
+      keyword.includes(' ') && (' ' + normalizeCategoryText(text.trimStart().split(/\r?\n/, 1)[0]) + ' ').includes(' ' + keyword + ' ')
+    ) } : {}),
     categorySlug: winner.categorySlug,
     matched: true,
     score: winner.score,

@@ -11,7 +11,7 @@ import {
   synchronizeParserSessionFiles,
 } from '@/lib/parser-accounts';
 import { normalizeMaxChatUrl } from '@/lib/max-chat-url';
-import { buildOtherCategorySlug, readActiveApplicationTheme } from '@/lib/application-theme';
+import { buildOtherCategorySlug, otherCategoryName, readActiveApplicationTheme } from '@/lib/application-theme';
 import { buildLeadTitle } from '@/lib/lead-title';
 import { buildParserMessageFingerprint, isTechnicalParserMessage } from '@/lib/parser-message-policy';
 import { parserPythonExecutable, parserPythonSpawnError } from '@/lib/python-runtime';
@@ -280,7 +280,7 @@ async function resolveCategory(categoryValue: unknown) {
   return withDbRetry(() => prisma.category.upsert({
     where: { slug: otherSlug },
     update: activeTheme ? { theme: activeTheme } : {},
-    create: { name: 'Другое', slug: otherSlug, theme: activeTheme, leadPrice: 50 },
+    create: { name: otherCategoryName(activeTheme), slug: otherSlug, theme: activeTheme, leadPrice: 50 },
   }));
 }
 

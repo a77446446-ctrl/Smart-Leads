@@ -70,11 +70,3 @@ export function hasCustomBrandName(brandName: string): boolean {
   const trimmed = brandName.trim();
   return Boolean(trimmed && trimmed !== DEFAULT_BRANDING.name);
 }
-
-/** Возвращает название бренда, либо активную тему приложения, если бренд оставлен стандартным. */
-export function resolveDisplayBrandName(brandName: string, themeName?: string | null): string {
-  if (hasCustomBrandName(brandName)) return brandName.trim();
-  const normalizedTheme = themeName?.trim();
-  if (normalizedTheme) return normalizedTheme;
-  return brandName.trim() || DEFAULT_BRANDING.name;
-}

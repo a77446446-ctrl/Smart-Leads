@@ -3,6 +3,7 @@
 import { hasTargetedChats } from '@/lib/lead-filter-mode';
 import { saveAdminSettings } from '@/lib/save-admin-settings';
 import { loadAdminSettings } from '@/lib/load-admin-settings';
+import { remainingParserSeconds } from '@/lib/parser-countdown';
 import { readSavedParserChats } from '@/lib/parser-settings-view';
 
 import React, { useState, useEffect, useRef } from 'react';
@@ -115,8 +116,9 @@ export default function SettingsPage() {
   const [parseTimeEnabled, setParseTimeEnabled] = useState<boolean>(true);
   const [leadRetentionDays, setLeadRetentionDays] = useState<number>(7);
   const [lastParserRun, setLastParserRun] = useState(0);
+  const serverOffset = useRef(0);
   const [clock, setClock] = useState(() => Date.now());
-  const nextRunSeconds = lastParserRun > 0 ? Math.max(0, Math.ceil((lastParserRun + parseInterval * 1000 - clock) / 1000)) : 0;
+  const nextRunSeconds = remainingParserSeconds(lastParserRun, parseInterval, clock);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [targetChats, setTargetChats] = useState<string>();
   const [newChat, setNewChat] = useState('');
@@ -276,7 +278,7 @@ export default function SettingsPage() {
       data.forEach(s => settingsMap[s.key] = s.value);
       const lastRun = Number(settingsMap['maks_parser_last_run']);
       setLastParserRun(Number.isFinite(lastRun) && lastRun > 0 ? lastRun : 0);
-      setClock(Date.now());
+      setClock(performance.timeOrigin + performance.now() + serverOffset.current);
       
       // Фоновое обновление меняет только статистику, сохраняя редактируемые настройки.
       if (silent) {
@@ -631,7 +633,7 @@ export default function SettingsPage() {
 
   const handleAutoParseToggle = async (enabled: boolean) => {
     setAutoParseEnabled(enabled);
-    if (enabled) setClock(Date.now());
+    if (enabled) setClock(performance.timeOrigin + performance.now() + serverOffset.current);
     const saved = await persistQuickParserSetting('maks_parser_auto', enabled ? 'true' : 'false');
     if (saved) {
       addLog(enabled ? 'Авто-парсинг включён и сохранён' : 'Авто-парсинг отключён и сохранён', 'info');
@@ -686,8 +688,30 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (!autoParseEnabled) return;
-    const countdown = setInterval(() => setClock(Date.now()), 1000);
-    return () => clearInterval(countdown);
+    const controller = new AbortController();
+    async function syncClock() {
+      if (document.hidden) return;
+      try {
+        const response = await fetch('/api/admin/settings?runtime=true', {
+          method: 'HEAD', cache: 'no-store', signal: controller.signal,
+        });
+        const serverTime = Date.parse(response.headers.get('Date') ?? '');
+        if (response.ok && Number.isFinite(serverTime) && !controller.signal.aborted) {
+          serverOffset.current = serverTime - (performance.timeOrigin + performance.now());
+          setClock(serverTime);
+        }
+      } catch {
+        // При временной недоступности используем последнее смещение.
+      }
+    }
+    void syncClock();
+    document.addEventListener('visibilitychange', syncClock);
+    const countdown = setInterval(() => setClock(performance.timeOrigin + performance.now() + serverOffset.current), 1000);
+    return () => {
+      controller.abort();
+      document.removeEventListener('visibilitychange', syncClock);
+      clearInterval(countdown);
+    };
   }, [autoParseEnabled]);
 
   const isInsideParsingWindow = () => {

@@ -4,7 +4,7 @@ import { areEquivalentPublications, canonicalPublicationText, cleanLeadText } fr
 import { publicationExpiresAt, type PhotoMessage } from '@/lib/lead-media';
 import { attachLeadPhotos, attachLeadVideos, discardStagedPhotos } from './lead-media';
 import { prisma } from '@/lib/prisma';
-import { APPLICATION_THEME_SETTING_KEY, buildOtherCategorySlug, isApplicationThemeId } from '@/lib/application-theme';
+import { APPLICATION_THEME_SETTING_KEY, buildOtherCategorySlug, isApplicationThemeId, otherCategoryName } from '@/lib/application-theme';
 import { classifyLeadCategory } from '@/lib/lead-category';
 import { buildParserMessageFingerprint, isTechnicalParserMessage } from '@/lib/parser-message-policy';
 import { buildLeadContentFingerprint, DuplicateLeadError, isUniqueConstraintError } from '@/lib/lead-identity';
@@ -37,6 +37,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
   const publicAccess = themeHasPublications(theme);
   const categories = await prisma.category.findMany({ where: { active: true, theme }, orderBy: { slug: 'asc' } });
 
+  const rules = categories.filter(item => item.slug !== 'other' && item.slug !== buildOtherCategorySlug(theme) && !['Другое', 'Прочее', 'Other'].includes(item.name));
   return async (message, chatUrl, _chatTitle, parseAll, logs) => {
     try {
       if (message.photoReport) {
@@ -153,7 +154,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
         return false;
       }
 
-      const match = classifyLeadCategory(body, categories);
+      const match = classifyLeadCategory(body, rules, true);
       if (!parseAll && !match.matched && !analyzer?.enabled) {
         log(logs, 'Тематический отбор: нет подходящей активной категории по словам');
         // Отказ по текущим правилам не запоминается навсегда: администратор может исправить слова.
@@ -164,18 +165,19 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
         if (original.length <= 15 || original.length >= 2000 || !hasActionableLeadContact(contactText) || hasOnlyExpiredLeadDates(original)) return false;
       }
       let metadata: Awaited<ReturnType<typeof aiService.processLead>> | null = null;
-      if (!(publicAccess && parseAll && match.matched)) {
-        try { metadata = await (analyzer?.processLead ?? aiService.processLead)(body, parseAll); }
-        catch (error) {
-          if (!parseAll && !publicAccess) throw error;
-          log(logs, `Анализ метаданных недоступен: ${safeParserError(error)}`);
-        }
+      const localOnly = parseAll && Boolean(match.strongHeadlineMatch);
+      try { metadata = await (analyzer?.processLead ?? aiService.processLead)(body, parseAll, localOnly); }
+      catch (error) {
+        log(logs, 'Анализ метаданных недоступен: ' + safeParserError(error));
       }
-      if (!parseAll && metadata && (!publicAccess || metadata.analyzedByAi) && (metadata.isSpam || metadata.score < 30)) return false;
-
-      const categorySlug = metadata?.analyzedByAi ? metadata.category : match.categorySlug;
-      const categoryMatched = metadata?.analyzedByAi ? metadata.categoryMatched : match.matched;
-      let category = categories.find(item => item.slug === categorySlug && categoryMatched);
+      if (!parseAll && (!metadata || metadata.isSpam || metadata.score < 30)) return false;
+      const usedModel = metadata?.analyzedByAi === true;
+      const needsStrongFallback = (analyzer?.requested || analyzer?.enabled) && !usedModel;
+      const localMatch = match.matched && (!needsStrongFallback || match.strongHeadlineMatch);
+      const categorySlug = usedModel ? metadata.category : match.categorySlug;
+      const categoryMatched = usedModel ? metadata.categoryMatched : localMatch;
+      let category = rules.find(item => item.slug === categorySlug && categoryMatched);
+      const usedFallback = !category;
       if (!parseAll && !category) return false;
       if (!category) {
         // Режим «Всё» сохраняет несовпавшие сообщения в общую рубрику текущей темы, даже если она выключена для отбора.
@@ -188,7 +190,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
         category = existingOther ?? await prisma.category.upsert({
           where: { slug: otherSlug },
           update: { theme },
-          create: { name: 'Другое', slug: otherSlug, theme, leadPrice: publicAccess ? 0 : 50 },
+          create: { name: otherCategoryName(theme), slug: otherSlug, theme, leadPrice: publicAccess ? 0 : 50 },
         });
       }
       const data: Prisma.LeadUncheckedCreateInput = {
@@ -210,6 +212,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
       } else {
         lead = await createLeadWithDeliveries(data, original);
       }
+      analyzer?.recordSaved?.(!usedModel && !usedFallback, usedFallback);
       if (category.capturePhotos) {
         if (message.photoError) log(logs, message.photoError, 'error');
         try { await attachLeadPhotos(lead.id, message); }

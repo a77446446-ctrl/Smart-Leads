@@ -23,7 +23,7 @@ import {
 import { cn } from '@/lib/utils';
 import { ApplicationThemeSettings } from '@/components/ApplicationThemeSettings';
 import { CategoryMediaSettings } from '@/components/CategoryMediaSettings';
-import { APPLICATION_THEMES, ApplicationThemeId } from '@/lib/application-theme';
+import { APPLICATION_THEMES, ApplicationThemeId, buildOtherCategorySlug, otherCategoryName } from '@/lib/application-theme';
 import { CategoryRulePreview } from '@/components/CategoryRulePreview';
 import { mergeCategoryKeywords } from '@/lib/category-editor';
 
@@ -73,6 +73,9 @@ export default function AdminCategoriesPage() {
   const [applicationTheme, setApplicationTheme] = useState<ApplicationThemeId | null>(null);
   const previousThemeRef = useRef<ApplicationThemeId | null | undefined>(undefined);
   const [categories, setCategories] = useState<Category[]>([]);
+  const fallbackName = categories.find(category => category.slug === buildOtherCategorySlug(applicationTheme) || category.slug === 'other')?.name
+    ?? categories.find(category => ['Другое', 'Прочее', 'Other'].includes(category.name))?.name
+    ?? otherCategoryName(applicationTheme);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -363,7 +366,7 @@ export default function AdminCategoriesPage() {
       </div>
 
       <ApplicationThemeSettings onSaved={handleThemeSaved} />
-      <CategoryMediaSettings key={applicationTheme ?? 'none'} categories={categories} enabled={applicationTheme !== null} onSaved={fetchCategories} />
+      <CategoryMediaSettings key={applicationTheme ?? 'none'} categories={categories} fallbackName={fallbackName} enabled={applicationTheme !== null} onSaved={fetchCategories} />
 
       {/* Форма категории выбранной темы. */}
       <div className="flex flex-col rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden shadow-lg">
@@ -614,7 +617,7 @@ export default function AdminCategoriesPage() {
 
         <p className="text-sm text-zinc-400">Разделяйте слова запятой, точкой с запятой или переносом строки. Словосочетание пишите целиком. Последнее введённое слово сохранится и без нажатия Enter.</p>
         <CategoryRulePreview
-          themed={applicationTheme !== null}
+          fallbackName={fallbackName} themed={applicationTheme !== null}
           name={formData.name ?? ''}
           plus={mergeCategoryKeywords(plusInput, plusTags)}
           minus={mergeCategoryKeywords(minusInput, minusTags)}

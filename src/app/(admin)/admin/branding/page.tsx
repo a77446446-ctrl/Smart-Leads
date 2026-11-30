@@ -20,6 +20,7 @@ export default function BrandingPage() {
   const router = useRouter();
   const [draft, setDraft] = useState<Branding>(current);
   const [loading, setLoading] = useState(true);
+  const [brandingKey, setBrandingKey] = useState('');
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -31,7 +32,7 @@ export default function BrandingPage() {
       .then(async response => {
         if (!response.ok) throw new Error(response.status === 403 || response.status === 401 ? 'Настройки доступны только владельцу экземпляра.' : 'Не удалось загрузить настройки.');
         const value = parseBranding(await response.json());
-        if (!controller.signal.aborted) { setDraft(value); setReady(true); }
+        if (!controller.signal.aborted) { setDraft(value); setBrandingKey(response.headers.get('X-Branding-Key') || ''); setReady(true); }
       })
       .catch(cause => { if (!controller.signal.aborted) setError(cause.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -47,7 +48,7 @@ export default function BrandingPage() {
     setBusy(true);
     try {
       const response = await fetch('/api/admin/branding', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Branding-Key': brandingKey }, body: JSON.stringify(value),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Не удалось сохранить');
@@ -80,7 +81,7 @@ export default function BrandingPage() {
   const rgb = [1, 3, 5].map(offset => Number.parseInt(draft.accent.slice(offset, offset + 2), 16)).join(' ');
   return <div className="mx-auto max-w-5xl">
     <h1 className="text-3xl font-black">Бренд</h1>
-    <p className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400">Название, логотип, картинка главной страницы и тексты вашего экземпляра. Изменения появятся в приложении после сохранения.</p>
+    <p className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400">Название, логотип, картинка главной страницы и тексты выбранной темы. Изменения появятся в приложении после сохранения.</p>
     {loading && <p role="status" className="mt-6">Загружаем настройки…</p>}
     {error && <p role="alert" className="my-5 rounded-xl border border-red-500 bg-red-950 p-4 text-red-100">{error}</p>}
     {message && <p role="status" className="my-5 rounded-xl border border-green-600 bg-green-950 p-4 text-green-100">{message}</p>}
@@ -95,10 +96,10 @@ export default function BrandingPage() {
               className="mt-2 block w-full rounded-lg border border-zinc-600 bg-zinc-900 px-4 py-3 text-white focus:outline-accent" />
             {field.key === 'name' && (
               <span className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs font-normal text-zinc-400">
-                <span>Если оставить стандартное название и не загружать логотип, в шапке ленты отобразится нейтральный знак приложения и полупрозрачное название текущей темы.</span>
+                <span>Если оставить стандартное название и не загружать логотип, в шапке ленты отобразится нейтральный знак приложения и название Smart Leads.</span>
                 {draft.name.trim() !== DEFAULT_BRANDING.name && (
                   <button type="button" onClick={() => { setDraft({ ...draft, name: DEFAULT_BRANDING.name }); setMessage(''); }} className="text-accent underline">
-                    Сбросить к теме по умолчанию
+                    Вернуть название Smart Leads
                   </button>
                 )}
               </span>

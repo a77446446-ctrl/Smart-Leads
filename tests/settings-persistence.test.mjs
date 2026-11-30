@@ -158,3 +158,12 @@ test('список аккаунтов восстанавливает файл с
   assert.equal(sessions[0].active, true);
   assert.equal(sessions[0].status, 'ACTIVE');
 });
+
+test('обратный отсчёт парсера рассчитывается по серверному времени без отрицательных значений', () => {
+  const { remainingParserSeconds } = loadTs('src/lib/parser-countdown.ts', {});
+  assert.equal(remainingParserSeconds(0, 180, 1_000_000), 0);
+  assert.equal(remainingParserSeconds(1_000_000, 180, 1_000_000), 180);
+  assert.equal(remainingParserSeconds(1_000_000, 180, 1_060_999), 120);
+  assert.equal(remainingParserSeconds(1_000_000, 180, 995_000), 180);
+  assert.equal(remainingParserSeconds(1_000_000, 180, 1_250_000), 0);
+});

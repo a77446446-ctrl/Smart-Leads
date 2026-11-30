@@ -12,11 +12,11 @@ async function routeHarness(denied = null) {
   const executable = stripTypeScriptTypes(source).replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
   let stored = null;
   let writes = 0;
-  const handlers = new Function('NextResponse', 'adminGuard', 'prisma', 'BRANDING_SETTING_KEY', 'parseBranding', 'getBranding', 'readBoundedJson', 'isSameAppOrigin', executable + '\nreturn { GET, POST };')(
+  const handlers = new Function('NextResponse', 'adminGuard', 'prisma', 'getBrandingKey', 'parseBranding', 'readBrandingForKey', 'readBoundedJson', 'isSameAppOrigin', executable + '\nreturn { GET, POST };')(
     { json: (body, init) => Response.json(body, init) },
     async () => denied,
     { setting: { upsert: async args => { assert.equal(args.where.key, BRANDING_SETTING_KEY); stored = args.update.value; writes++; } } },
-    BRANDING_SETTING_KEY, parseBranding, async () => brandingFromStorage(stored), readBoundedJson,
+    async () => BRANDING_SETTING_KEY, parseBranding, async () => brandingFromStorage(stored), readBoundedJson,
     request => request.headers.get('origin') === 'https://example.org',
   );
   return { ...handlers, writes: () => writes };
@@ -109,17 +109,15 @@ test('JSON ограничен реальными байтами, включая 
   await assert.rejects(readBoundedJson(new Request('https://example.org', { method: 'POST', body: '{' })));
 });
 
-test('шапка ленты и подвал показывают тему при нейтральном бренде и кастомный бренд после настройки', async () => {
+test('шапка ленты и подвал показывают Smart Leads при нейтральном бренде и кастомный бренд после настройки', async () => {
   const React = (await import('react')).default;
   const { renderToStaticMarkup } = await import('react-dom/server');
   const brandingMod = await import('../src/lib/branding.ts');
   const utilsMod = loadTs('src/lib/utils.ts', {});
   let activeBrand = { ...DEFAULT_BRANDING };
-  let activeTheme = 'Работа';
   const providerStub = {
     useBranding: () => activeBrand,
-    useThemeName: () => activeTheme,
-    useDisplayBrandName: () => brandingMod.resolveDisplayBrandName(activeBrand.name, activeTheme),
+    useDisplayBrandName: () => activeBrand.name,
   };
   const { Logo } = loadTs('src/components/Logo.tsx', {
     react: React,
@@ -133,15 +131,12 @@ test('шапка ленты и подвал показывают тему при
     '@/components/BrandingProvider': providerStub,
   });
 
-  assert.equal(brandingMod.resolveDisplayBrandName(DEFAULT_BRANDING.name, 'Новости'), 'Новости');
-  assert.equal(brandingMod.resolveDisplayBrandName('Чат работы', 'Работа'), 'Чат работы');
 
   const neutralHtml = renderToStaticMarkup(React.createElement(Logo));
   assert.match(neutralHtml, /\/brand-mark\.svg/);
-  assert.match(neutralHtml, /text-black\/35/);
-  assert.match(neutralHtml, />Работа</);
+  assert.match(neutralHtml, />Smart Leads</);
   const neutralFooter = renderToStaticMarkup(React.createElement(LegalFooter));
-  assert.match(neutralFooter, />© \d{4} Работа</);
+  assert.match(neutralFooter, />© \d{4} Smart Leads</);
 
   activeBrand = { ...DEFAULT_BRANDING, name: 'Чат работы', logoUrl: '/api/uploads/img_logo' };
   const customHtml = renderToStaticMarkup(React.createElement(Logo));
@@ -150,4 +145,27 @@ test('шапка ленты и подвал показывают тему при
   assert.match(customHtml, />Чат работы</);
   const customFooter = renderToStaticMarkup(React.createElement(LegalFooter));
   assert.match(customFooter, />© \d{4} Чат работы</);
+});
+
+test('оформление следует за выбранной темой при переходе туда и обратно', async () => {
+  const rows = new Map([
+    ['application_theme', 'news'],
+    [BRANDING_SETTING_KEY + '_news', JSON.stringify({ name: 'Новости', logoUrl: '/api/uploads/img_news' })],
+  ]);
+  const store = loadTs('src/lib/branding-server.ts', {
+    'server-only': {},
+    react: { cache: fn => fn },
+    '@/lib/prisma': { prisma: { setting: { findUnique: async ({ where }) => ({ value: rows.get(where.key) }) } } },
+    '@/lib/branding': await import('../src/lib/branding.ts'),
+    '@/lib/application-theme': await import('../src/lib/application-theme.ts'),
+  });
+  const current = async () => store.readBrandingForKey(await store.getBrandingKey());
+  const news = await current();
+  assert.equal(news.name, 'Новости');
+  rows.set('application_theme', 'jobs');
+  assert.deepEqual(await current(), DEFAULT_BRANDING);
+  rows.set(await store.getBrandingKey(), JSON.stringify({ name: 'Вакансии' }));
+  assert.equal((await current()).name, 'Вакансии');
+  rows.set('application_theme', 'news');
+  assert.deepEqual(await current(), news);
 });

@@ -8,7 +8,7 @@ export function originalParserSource(source) {
   source = source.replace(/\r\n/g, '\n');
   const nov30Changes = [
     // 30.11.2026: разрешена изоляция категорий по активной теме приложения, метки запуска и обновление времени окончания.
-    ["import { buildOtherCategorySlug, readActiveApplicationTheme } from '@/lib/application-theme';\n", ''],
+    ["import { buildOtherCategorySlug, otherCategoryName, readActiveApplicationTheme } from '@/lib/application-theme';\n", ''],
     [[
       'async function resolveCategory(categoryValue: unknown) {',
       "  const value = String(categoryValue || 'other').trim().slice(0, 100);",
@@ -26,7 +26,7 @@ export function originalParserSource(source) {
       '  return withDbRetry(() => prisma.category.upsert({',
       '    where: { slug: otherSlug },',
       '    update: activeTheme ? { theme: activeTheme } : {},',
-      "    create: { name: 'Другое', slug: otherSlug, theme: activeTheme, leadPrice: 50 },",
+      "    create: { name: otherCategoryName(activeTheme), slug: otherSlug, theme: activeTheme, leadPrice: 50 },",
       '  }));',
       '}',
     ].join('\n'), [

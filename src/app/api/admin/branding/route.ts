@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { adminGuard } from '@/lib/auth/admin-guard';
 import { prisma } from '@/lib/prisma';
-import { BRANDING_SETTING_KEY, parseBranding } from '@/lib/branding';
-import { getBranding } from '@/lib/branding-server';
+import { parseBranding } from '@/lib/branding';
+import { readBrandingForKey, getBrandingKey } from '@/lib/branding-server';
 import { readBoundedJson } from '@/lib/bounded-json';
 import { isSameAppOrigin } from '@/lib/same-app-origin';
 
@@ -11,7 +11,12 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   const denied = await adminGuard();
   if (denied) return denied;
-  return NextResponse.json(await getBranding(), { headers: { 'Cache-Control': 'no-store' } });
+  try {
+    const key = await getBrandingKey();
+    return NextResponse.json(await readBrandingForKey(key), { headers: { 'Cache-Control': 'no-store', 'X-Branding-Key': key } });
+  } catch {
+    return NextResponse.json({ error: 'Не удалось загрузить бренд.' }, { status: 503 });
+  }
 }
 
 export async function POST(request: Request) {
@@ -29,8 +34,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Некорректные настройки' }, { status: error instanceof RangeError ? 413 : 400 });
   }
   try {
+    const key = await getBrandingKey();
+    const expected = request.headers.get('X-Branding-Key');
+    if (expected && expected !== key) return NextResponse.json({ error: 'Тема изменилась. Обновите страницу бренда.' }, { status: 409 });
     const value = JSON.stringify(branding);
-    await prisma.setting.upsert({ where: { key: BRANDING_SETTING_KEY }, create: { key: BRANDING_SETTING_KEY, value }, update: { value } });
+    await prisma.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
     return NextResponse.json(branding, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return NextResponse.json({ error: 'Не удалось сохранить бренд. Попробуйте ещё раз.' }, { status: 503 });

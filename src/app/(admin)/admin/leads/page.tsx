@@ -2,12 +2,13 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Database, Filter, MoreVertical, Search, CheckCircle, Clock, Archive, Trash2, Loader2, AlertCircle } from 'lucide-react';
+import { DeletedLeads } from '@/components/DeletedLeads';
 import { cn } from '@/lib/utils';
 
 export default function AdminLeadsPage() {
   const [leads, setLeads] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'ALL' | 'NEW' | 'SOLD' | 'ARCHIVED' | 'SPAM'>('ALL');
+  const [activeTab, setActiveTab] = useState<'ALL' | 'NEW' | 'SOLD' | 'ARCHIVED' | 'SPAM' | 'DELETED'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLead, setSelectedLead] = useState<any>(null);
   
@@ -133,10 +134,11 @@ export default function AdminLeadsPage() {
             <button onClick={() => setActiveTab('SOLD')} className={cn("text-xs font-bold pb-2 border-b-4 transition-all uppercase tracking-wider", activeTab === 'SOLD' ? "text-white border-accent" : "text-zinc-500 border-transparent hover:text-white")}>ПРОДАННЫЕ</button>
             <button onClick={() => setActiveTab('ARCHIVED')} className={cn("text-xs font-bold pb-2 border-b-4 transition-all uppercase tracking-wider", activeTab === 'ARCHIVED' ? "text-white border-accent" : "text-zinc-500 border-transparent hover:text-white")}>АРХИВ</button>
             <button onClick={() => setActiveTab('SPAM')} className={cn("text-xs font-bold pb-2 border-b-4 transition-all uppercase tracking-wider", activeTab === 'SPAM' ? "text-red-500 border-red-500" : "text-zinc-500 border-transparent hover:text-red-400")}>СПАМ</button>
+            <button onClick={() => setActiveTab('DELETED')} className={cn("text-xs font-bold pb-2 border-b-4 transition-all uppercase tracking-wider", activeTab === 'DELETED' ? "text-white border-accent" : "text-zinc-500 border-transparent hover:text-white")}>УДАЛЁННЫЕ</button>
           </div>
 
           <div className="overflow-x-auto overflow-y-auto max-h-[400px] p-0 custom-scrollbar relative">
-            {loading ? (
+            {activeTab === 'DELETED' ? <DeletedLeads key={searchQuery.trim()} query={searchQuery.trim()} /> : loading ? (
               <div className="flex items-center justify-center py-20 text-white">
                 <Loader2 className="animate-spin" size={32} />
               </div>

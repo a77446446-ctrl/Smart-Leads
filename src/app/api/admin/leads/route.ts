@@ -35,15 +35,11 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'Missing id' }, { status: 400 });
     }
 
-    // Soft delete any purchases related to this lead
-    await prisma.purchase.updateMany({
-      where: { leadId: id },
-      data: { deletedAt: new Date() }
-    });
-
-    await prisma.lead.update({
-      where: { id },
-      data: { deletedAt: new Date(), status: 'ARCHIVED' }
+    const now = new Date();
+    await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SET LOCAL smart_leads.manual_delete = 'yes'`;
+      await tx.purchase.updateMany({ where: { leadId: id }, data: { deletedAt: now } });
+      await tx.lead.update({ where: { id }, data: { deletedAt: now, status: 'ARCHIVED' } });
     });
 
     return NextResponse.json({ success: true });
@@ -60,6 +56,24 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const takeParam = Number(searchParams.get('take') || '500');
     const take = Number.isInteger(takeParam) ? Math.min(Math.max(takeParam, 1), 1000) : 500;
+
+    if (searchParams.get('view') === 'deleted') {
+      const query = searchParams.get('q')?.trim().slice(0, 160);
+      const cursor = searchParams.get('cursor');
+      const limit = 50;
+      const rows = await prisma.leadDeletion.findMany({
+        where: query ? { OR: [
+          { title: { contains: query, mode: 'insensitive' } },
+          { id: { startsWith: query, mode: 'insensitive' } },
+          { categoryName: { contains: query, mode: 'insensitive' } },
+        ] } : {},
+        orderBy: [{ hiddenAt: 'desc' }, { id: 'desc' }],
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        take: limit + 1,
+      });
+      return NextResponse.json({ rows: rows.slice(0, limit), next: rows.length > limit ? rows[limit - 1].id : null },
+        { headers: { 'Cache-Control': 'private, no-store' } });
+    }
 
     const leads = await prisma.lead.findMany({
       where: { deletedAt: null },

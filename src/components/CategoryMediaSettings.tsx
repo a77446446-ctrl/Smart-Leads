@@ -6,7 +6,7 @@ import { Check, ChevronDown } from 'lucide-react';
 type Category = { id: string; name: string; capturePhotos?: boolean; captureVideos?: boolean; showReactions?: boolean };
 type SavedMediaState = { photos: boolean; videos: boolean; reactions: boolean };
 
-export function CategoryMediaSettings({ categories, enabled, onSaved }: { categories: Category[]; enabled: boolean; onSaved?: () => void }) {
+export function CategoryMediaSettings({ categories, fallbackName, enabled, onSaved }: { categories: Category[]; fallbackName: string; enabled: boolean; onSaved?: () => void }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [photos, setPhotos] = useState(false);
@@ -182,7 +182,7 @@ export function CategoryMediaSettings({ categories, enabled, onSaved }: { catego
     <label className="flex items-center gap-3 text-sm text-white"><input type="checkbox" checked={photos} disabled={!hasSelection || busy || !enabled} onChange={event => { setPhotos(event.target.checked); setNotice(''); }} />Сохранять фотографии исходного сообщения</label>
     <label className="flex items-center gap-3 text-sm text-white"><input type="checkbox" checked={hasSelection && reactions} disabled={!hasSelection || busy || !enabled} onChange={event => { setReactions(event.target.checked); setNotice(''); }} />Показывать реакции исходного сообщения в ленте</label>
     <label className="flex items-center gap-3 text-sm text-zinc-400"><input type="checkbox" checked={videos} disabled onChange={event => { setVideos(event.target.checked); setNotice(''); }} />Сохранять видео исходного сообщения — временно недоступно</label>
-    <p className="text-sm text-zinc-400">В режиме «Всё» сообщения без совпадений попадают в «Другое»: медиа для них включаются у этой категории. Она появится после первого такого сообщения.</p>
+    <p className="text-sm text-zinc-400">В режиме «Всё» сообщения без совпадений попадают в рубрику «{fallbackName}». Медиа для них включаются у этой категории. Она появится после первого такого сообщения.</p>
     <p className="text-sm text-zinc-400">Срок бесплатных публикаций задаётся полем «Время жизни» категории: 180 минут — 3 часа, 1440 — сутки. По окончании срока удаляются текст и медиа. Купленные лиды сохраняются по прежним правилам.</p>
     <p className="text-sm text-zinc-400">До 6 фотографий по 5 МБ на сообщение. Медиа платного лида доступны после покупки.</p>
     <button type="button" onClick={save} disabled={!hasSelection || busy || !enabled || unchanged} className="rounded bg-accent px-4 py-3 font-bold text-black disabled:cursor-not-allowed disabled:opacity-40">

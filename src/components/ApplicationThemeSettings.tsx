@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { ChevronDown } from 'lucide-react';
 import { APPLICATION_THEMES, ApplicationThemeId, isApplicationThemeId } from '@/lib/application-theme';
 
 export function ApplicationThemeSettings({ onSaved }: { onSaved: (theme: ApplicationThemeId | null) => void }) {
+  const router = useRouter();
   const [selected, setSelected] = useState<ApplicationThemeId | ''>('');
   const [saved, setSaved] = useState<ApplicationThemeId | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -50,6 +52,7 @@ export function ApplicationThemeSettings({ onSaved }: { onSaved: (theme: Applica
       if (!isApplicationThemeId(data.theme)) throw new Error('Сервер не подтвердил сохранение темы.');
       setSaved(data.theme);
       onSaved(data.theme);
+      router.refresh();
       setMessage('Тема сохранена. Теперь заполните категории ниже.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Не удалось сохранить тему.');
