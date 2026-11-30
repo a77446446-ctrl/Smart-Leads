@@ -1288,15 +1288,15 @@ export default function SettingsPage() {
             </span>
           </div>
           
-          <div className="bg-zinc-950 p-3 rounded-lg border border-zinc-700 space-y-2 mb-6 flex flex-col shrink-0 min-h-[100px] resize-y overflow-hidden" style={{ resize: 'vertical' }}>
-            <div className="flex-1 space-y-1 overflow-y-auto text-[9px] font-mono font-bold leading-snug text-zinc-400 custom-scrollbar pr-2">
+          <div className="bg-zinc-950 p-3 rounded-lg border border-zinc-700 mb-6 flex flex-col shrink-0 h-[calc(10rem+1.5rem+2px)] min-h-[100px] resize-y overflow-hidden">
+            <div role="region" aria-label="Журнал событий парсинга" tabIndex={0} className="flex-1 min-h-0 overflow-auto text-[9px] font-mono font-bold leading-4 text-zinc-400 custom-scrollbar">
               {logs.length === 0 ? (
                 <div className="text-zinc-600 italic h-full flex items-center justify-center">Ожидание...</div>
               ) : (
                 logs.map((log, i) => (
-                  <div key={i} className={cn("grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2", log.type === 'success' ? "text-green-500" : log.type === 'error' ? "text-red-500" : "")}>
+                  <div key={i} className={cn("flex h-4 items-start gap-2", log.type === 'success' ? "text-green-500" : log.type === 'error' ? "text-red-500" : "")}>
                     <span className="whitespace-nowrap">[{log.time}]</span>
-                    <span className="min-w-0 whitespace-pre-wrap break-words select-text">{log.msg}</span>
+                    <span className="min-w-0 truncate select-text" title={log.msg}>{log.msg}</span>
                   </div>
                 ))
               )}

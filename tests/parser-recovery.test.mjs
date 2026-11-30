@@ -191,6 +191,12 @@ test('автопарсинг повторяет проход после пяти
   assert.equal((await context.POST(request)).success, true);
   assert.equal(runs, 2);
   assert.equal(settings.get('maks_parser_last_run'), '1300000');
+  settings.set('maks_parser_interval', '180');
+  now += 179999;
+  assert.equal((await context.POST(request)).skipped, true);
+  now += 1;
+  assert.equal((await context.POST(request)).success, true);
+  assert.equal(runs, 3);
 });
 
 test('ручной запуск подтверждается до начала обхода и повторный запрос использует занятый проход', async () => {
