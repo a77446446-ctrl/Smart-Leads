@@ -1,0 +1,1 @@
+ALTER TABLE "Category" ADD COLUMN "showReactions" BOOLEAN NOT NULL DEFAULT true;

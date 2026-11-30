@@ -14,7 +14,7 @@ export async function GET() {
         id: 'GLOBAL_PRO',
         slug: 'global_pro',
         name: 'ВСЕ ЛИДЫ',
-        subscriptionPrice: 100000,
+        subscriptionPrice: 1000,
         days: 30,
         paymentMode: 'PRO',
         active: true,

@@ -69,6 +69,43 @@ test('лента новостей читает только публичную �
   assert.deepEqual(rows[0].sourceEngagement, { ...news.sourceEngagement, body: '' });
 });
 
+test('отключение реакций у рубрики скрывает смайлики в ленте, сохраняя просмотры и время', async () => {
+  const news = {
+    id: 'news-hidden-reactions',
+    rawText: 'Важная новость города',
+    title: 'Важная новость города',
+    category: { slug: 'city', name: 'Город', showReactions: false },
+    accessMode: 'PUBLIC',
+    publicationTheme: 'news',
+    phone: null,
+    media: [],
+    sourceEngagement: {
+      body: 'Важная новость города',
+      show: true,
+      reactions: [{ count: '432', emoji: '👍' }, { count: '103', emoji: '😂' }],
+      views: '56,7K',
+      time: '13:58',
+    },
+  };
+  const route = loadTs('src/app/api/leads/route.ts', {
+    'next/server': next,
+    '@/lib/auth/current-user': { AuthenticationError, requireCurrentUser: async () => ({ id: 'reader' }) },
+    '@/lib/prisma': { prisma: { setting: { findUnique: async () => ({ value: 'news' }) }, lead: { findMany: async () => [news] } } },
+    '@/lib/lead-engagement': engagement,
+    '@/lib/application-theme': themeSettings,
+    '@/lib/publication-policy': publicationPolicy,
+    '@/lib/redact-contact': contacts,
+    '@/lib/lead-title': titles,
+    '@/lib/lead-content': content,
+  });
+  const response = await route.GET(new Request('https://app.example/api/leads'));
+  assert.equal(response.status, 200);
+  const rows = await response.json();
+  assert.deepEqual(rows[0].sourceEngagement.reactions, []);
+  assert.equal(rows[0].sourceEngagement.views, '56,7K');
+  assert.equal(rows[0].sourceEngagement.time, '13:58');
+});
+
 test('прямой запрос покупки бесплатной публикации не меняет баланс, статус и покупки', async () => {
   let unexpected = 0;
   const tx = {

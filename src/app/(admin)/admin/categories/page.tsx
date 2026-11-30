@@ -42,6 +42,7 @@ interface Category {
   showcaseEnabled: boolean;
   showcaseKind: 'PUBLIC' | 'PRIVATE';
   capturePhotos: boolean;
+  showReactions: boolean;
   captureVideos: boolean;
 }
 
@@ -333,7 +334,7 @@ export default function AdminCategoriesPage() {
       </div>
 
       <ApplicationThemeSettings onSaved={setApplicationTheme} />
-      <CategoryMediaSettings categories={categories} enabled={applicationTheme !== null} />
+      <CategoryMediaSettings categories={categories} enabled={applicationTheme !== null} onSaved={fetchCategories} />
 
       {/* Форма категории выбранной темы. */}
       <div className="flex flex-col rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden shadow-lg">
@@ -647,6 +648,16 @@ export default function AdminCategoriesPage() {
                    <div className="text-[8px] font-bold px-2.5 py-1 rounded border border-red-800 bg-red-900/30 text-red-400 uppercase tracking-widest flex items-center gap-1">
                       <Trash2 size={10} /> {(cat as any).ttlMinutes || 1440} МИН
                    </div>
+                   {cat.capturePhotos && (
+                     <div className="text-[8px] font-bold px-2.5 py-1 rounded border border-sky-800 bg-sky-900/30 text-sky-300 uppercase tracking-widest flex items-center gap-1">
+                       <ImageIcon size={10} /> ФОТО
+                     </div>
+                   )}
+                   {cat.showReactions === false && (
+                     <div className="text-[8px] font-bold px-2.5 py-1 rounded border border-zinc-700 bg-zinc-800 text-zinc-400 uppercase tracking-widest">
+                       БЕЗ РЕАКЦИЙ
+                     </div>
+                   )}
                 </div>
               </div>
 

@@ -40,6 +40,8 @@ test('обычный пользователь принимает докумен�
 
   assert.match(consentPage, /LegalAcceptanceCard onAccepted/);
   assert.match(consentPage, /Не принимать и выйти/);
+  assert.match(consentPage, /<Logo\b/);
+  assert.doesNotMatch(consentPage, /ПО<\/div>|ДЕЛАМ<\/div>|ПО ДЕЛАМ/);
   assert.match(login, /destinationAfterLegal/);
   assert.match(login, /\/consent\?next=/);
   assert.match(dashboardLayout, /profile\.role === 'user'/);

@@ -18,4 +18,8 @@ test('зависший диспетчер MAX освобождает цикл, �
     source,
     /callInternal\("\/api\/admin\/parser\/cron", "parser",[\s\S]*?\n  \}\);/,
   );
+  assert.match(
+    source,
+    /callInternal\("\/api\/internal\/payments\/reconcile", "payments"/,
+  );
 });

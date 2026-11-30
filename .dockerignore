@@ -1,6 +1,8 @@
 # В образ попадают только исходники и публичные ресурсы.
 node_modules
 .next
+.next-commercial
+runtime-preview-test
 .venv
 .git
 .env
@@ -13,12 +15,19 @@ backups
 debug_screenshots
 scratch
 __pycache__
+.pytest_cache
+*.egg-info
 *.pyc
 *.db
 *.db-*
 *.sqlite*
 *.log
 *.tsbuildinfo
+output.txt
+error.txt
+last_error.txt
+leads_check.json
+script_dump.js
 public/uploads
 *.rar
 *.zip

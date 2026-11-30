@@ -2,12 +2,13 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { AlertCircle, ArrowDownLeft, ArrowUpRight, CreditCard, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowDownLeft, ArrowUpRight, CreditCard, Gift, RefreshCw, Zap } from 'lucide-react';
+import { describeTransactionType, type TransactionTone } from '@/lib/transaction-presentation';
 import { cn } from '@/lib/utils';
 
 interface Transaction {
   id: string;
-  type: 'TOPUP' | 'BUY' | 'REFUND';
+  type: string;
   amount: string;
   createdAt: string;
   user: {
@@ -21,30 +22,42 @@ function identityLabel(user: Transaction['user']): string {
   return user.maxId ? `MAX: ${user.maxId}` : `TELEGRAM: ${user.telegramId || '—'}`;
 }
 
-function transactionLabel(type: Transaction['type']) {
-  if (type === 'TOPUP') return 'Пополнение';
-  if (type === 'BUY') return 'Покупка лида';
-  return 'Возврат';
-}
-
 function formatDate(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('ru-RU');
 }
 
-function TransactionIcon({ type }: { type: Transaction['type'] }) {
+function amountToneClass(tone: TransactionTone): string {
+  if (tone === 'credit') return 'text-green-400';
+  if (tone === 'subscription') return 'text-accent';
+  if (tone === 'neutral') return 'text-zinc-300';
+  return 'text-white';
+}
+
+function TransactionIcon({ type }: { type: string }) {
+  const presentation = describeTransactionType(type);
+  const toneClass =
+    presentation.tone === 'credit'
+      ? 'border-green-800 bg-green-900/30 text-green-400'
+      : presentation.tone === 'subscription' || presentation.tone === 'debit'
+        ? 'border-accent/50 bg-accent/10 text-accent'
+        : presentation.tone === 'refund'
+          ? 'border-red-800 bg-red-900/30 text-red-400'
+          : 'border-zinc-700 bg-zinc-800 text-zinc-300';
+
   return (
-    <div
-      className={cn(
-        'flex h-9 w-9 shrink-0 items-center justify-center rounded-md border',
-        type === 'TOPUP'
-          ? 'border-green-800 bg-green-900/30 text-green-400'
-          : type === 'BUY'
-            ? 'border-accent/50 bg-accent/10 text-accent'
-            : 'border-red-800 bg-red-900/30 text-red-400',
+    <div className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-md border', toneClass)}>
+      {type === 'ONBOARDING_BONUS' ? (
+        <Gift size={17} />
+      ) : type === 'SUBSCRIPTION' ? (
+        <Zap size={17} />
+      ) : presentation.tone === 'credit' ? (
+        <ArrowDownLeft size={17} />
+      ) : presentation.tone === 'neutral' ? (
+        <CreditCard size={17} />
+      ) : (
+        <ArrowUpRight size={17} />
       )}
-    >
-      {type === 'TOPUP' ? <ArrowDownLeft size={17} /> : <ArrowUpRight size={17} />}
     </div>
   );
 }
@@ -123,43 +136,55 @@ export default function PaymentsPage() {
       ) : (
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
           <div className="space-y-3 md:hidden max-h-[600px] overflow-y-auto custom-scrollbar pr-2">
-            {transactions.map((transaction) => (
-              <article key={transaction.id} className="rounded-xl border border-zinc-700 bg-zinc-900 p-4 shadow-lg">
-                <div className="flex items-center gap-3">
-                  <TransactionIcon type={transaction.type} />
-                  <div className="min-w-0 flex-1"><div className="font-bold text-white">{transactionLabel(transaction.type)}</div><div className="mt-1 truncate text-[10px] font-bold text-zinc-500">{formatDate(transaction.createdAt)}</div></div>
-                  <div className={cn('text-lg font-bold', transaction.type === 'TOPUP' ? 'text-green-400' : 'text-white')}>
-                    {transaction.type === 'TOPUP' ? '+' : '-'}{transaction.amount} ₽
+            {transactions.map((transaction) => {
+              const presentation = describeTransactionType(transaction.type);
+              return (
+                <article key={transaction.id} className="rounded-xl border border-zinc-700 bg-zinc-900 p-4 shadow-lg">
+                  <div className="flex items-center gap-3">
+                    <TransactionIcon type={transaction.type} />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-white">{presentation.label}</div>
+                      <div className="mt-1 truncate text-[10px] font-bold text-zinc-500">{formatDate(transaction.createdAt)}</div>
+                    </div>
+                    <div className={cn('text-lg font-bold', amountToneClass(presentation.tone))}>
+                      {presentation.sign}{transaction.amount} ₽
+                    </div>
                   </div>
-                </div>
-                <div className="mt-4 flex items-center justify-between border-t border-zinc-800 pt-4">
-                  <div className="min-w-0"><div className="truncate text-xs sm:text-sm font-bold text-white">{transaction.user.name}</div><div className="mt-1 truncate text-[10px] font-bold text-zinc-500">{identityLabel(transaction.user)}</div></div>
-                  <span className="rounded border border-green-800 bg-green-900/30 px-2 py-1 text-[9px] font-bold uppercase text-green-400">Успешно</span>
-                </div>
-              </article>
-            ))}
+                  <div className="mt-4 flex items-center justify-between border-t border-zinc-800 pt-4">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs sm:text-sm font-bold text-white">{transaction.user.name}</div>
+                      <div className="mt-1 truncate text-[10px] font-bold text-zinc-500">{identityLabel(transaction.user)}</div>
+                    </div>
+                    <span className="rounded border border-green-800 bg-green-900/30 px-2 py-1 text-[9px] font-bold uppercase text-green-400">Успешно</span>
+                  </div>
+                </article>
+              );
+            })}
           </div>
 
           <div className="hidden md:flex flex-col rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden shadow-lg mt-6">
             <div className="flex items-center gap-3 p-4 sm:p-6 border-b border-zinc-800 shrink-0">
-               <div className="w-8 h-8 border border-zinc-700 bg-zinc-950 flex items-center justify-center text-zinc-400">
-                  <CreditCard size={14} />
-               </div>
-               <h3 className="font-bold text-[10px] uppercase tracking-[0.2em] text-zinc-400">ИСТОРИЯ ПЛАТЕЖЕЙ</h3>
+              <div className="w-8 h-8 border border-zinc-700 bg-zinc-950 flex items-center justify-center text-zinc-400">
+                <CreditCard size={14} />
+              </div>
+              <h3 className="font-bold text-[10px] uppercase tracking-[0.2em] text-zinc-400">ИСТОРИЯ ПЛАТЕЖЕЙ</h3>
             </div>
             <div className="overflow-x-auto overflow-y-auto max-h-[400px] p-0 custom-scrollbar relative">
               <table className="w-full min-w-[850px] border-collapse text-left">
                 <thead className="sticky top-0 bg-zinc-900/95 backdrop-blur z-10 shadow-sm"><tr className="border-b border-zinc-800 text-[10px] font-bold uppercase tracking-widest text-zinc-400"><th className="px-8 py-4">Тип</th><th className="px-6 py-4">Сумма</th><th className="px-6 py-4">Пользователь</th><th className="px-6 py-4">Дата и время</th><th className="px-8 py-4 text-right">Статус</th></tr></thead>
                 <tbody className="text-sm bg-transparent">
-                  {transactions.map((transaction) => (
-                    <tr key={transaction.id} className="border-b border-zinc-800/50 transition-colors hover:bg-zinc-800/50">
-                      <td className="px-8 py-4"><div className="flex items-center gap-3"><TransactionIcon type={transaction.type} /><div className="font-bold text-white">{transactionLabel(transaction.type)}</div></div></td>
-                      <td className={cn('px-6 py-4 text-lg font-bold', transaction.type === 'TOPUP' ? 'text-green-400' : 'text-white')}>{transaction.type === 'TOPUP' ? '+' : '-'}{transaction.amount} ₽</td>
-                      <td className="px-6 py-4"><div className="font-bold text-white">{transaction.user.name}</div><div className="text-[10px] font-bold text-zinc-500">{identityLabel(transaction.user)}</div></td>
-                      <td className="px-6 py-4 font-bold text-zinc-400">{formatDate(transaction.createdAt)}</td>
-                      <td className="px-8 py-4 text-right"><span className="rounded border border-green-800 bg-green-900/30 px-2 py-1 text-[10px] font-bold uppercase text-green-400">Успешно</span></td>
-                    </tr>
-                  ))}
+                  {transactions.map((transaction) => {
+                    const presentation = describeTransactionType(transaction.type);
+                    return (
+                      <tr key={transaction.id} className="border-b border-zinc-800/50 transition-colors hover:bg-zinc-800/50">
+                        <td className="px-8 py-4"><div className="flex items-center gap-3"><TransactionIcon type={transaction.type} /><div className="font-bold text-white">{presentation.label}</div></div></td>
+                        <td className={cn('px-6 py-4 text-lg font-bold', amountToneClass(presentation.tone))}>{presentation.sign}{transaction.amount} ₽</td>
+                        <td className="px-6 py-4"><div className="font-bold text-white">{transaction.user.name}</div><div className="text-[10px] font-bold text-zinc-500">{identityLabel(transaction.user)}</div></td>
+                        <td className="px-6 py-4 font-bold text-zinc-400">{formatDate(transaction.createdAt)}</td>
+                        <td className="px-8 py-4 text-right"><span className="rounded border border-green-800 bg-green-900/30 px-2 py-1 text-[10px] font-bold uppercase text-green-400">Успешно</span></td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

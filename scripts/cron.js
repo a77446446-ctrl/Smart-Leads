@@ -6,7 +6,7 @@ const hostname = process.env.INTERNAL_APP_HOST || "127.0.0.1";
 const parsedPort = Number.parseInt(process.env.PORT || "3000", 10);
 const port = Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
 const cronSecret = process.env.CRON_SECRET || "";
-const state = { parser: false, bot: false, discovery: false, media: false };
+const state = { parser: false, bot: false, discovery: false, media: false, payments: false };
 
 console.log("[CRON] Watchdog started for http://" + hostname + ":" + port);
 if (cronSecret.length === 0 && process.env.NODE_ENV === "production") {
@@ -76,3 +76,13 @@ setInterval(pollDiscovery, 60_000);
 setInterval(() => callInternal('/api/internal/media/cleanup', 'media', (result) => {
   if (result.publications || result.files) console.log('[ФОТО] Удалено публикаций: ' + result.publications + ', файлов: ' + result.files);
 }, 55_000), 60_000);
+
+function pollPayments() {
+  callInternal("/api/internal/payments/reconcile", "payments", (result) => {
+    if ((result.reconciled || 0) > 0) {
+      console.log("[CRON] YooKassa -> reconciled: " + result.reconciled);
+    }
+  }, 55_000);
+}
+
+setInterval(pollPayments, 60_000);

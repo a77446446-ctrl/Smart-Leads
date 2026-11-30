@@ -18,7 +18,8 @@ node_modules/
 /sessions/
 debug_screenshots/
 public/uploads/
-scripts/__pycache__/
+**/__pycache__/
+.pytest_cache/
 *.pyc
 *.tsbuildinfo
 output.txt

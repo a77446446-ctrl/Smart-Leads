@@ -4,7 +4,7 @@ import { randomUUID } from 'crypto';
 import { getBranding } from '@/lib/branding-server';
 import { Prisma } from '@prisma/client';
 import { getLegalConfig, hasCurrentLegalAcceptance } from '@/lib/legal';
-import { kopecksToRubles, rublesToKopecks } from '@/lib/money';
+import { kopecksToRubles } from '@/lib/money';
 import { prisma } from '@/lib/prisma';
 
 const API = 'https://api.yookassa.ru/v3';
@@ -89,10 +89,15 @@ export async function createPaymentOrder(userId: string, input: {
     description = `Пополнение баланса ${(await getBranding()).name} на ${amountValue(amount)} ₽`;
   } else {
     if (input.categoryId === 'GLOBAL_PRO') {
+      const globalCategory = await prisma.category.findFirst({
+        where: { OR: [{ id: 'GLOBAL_PRO' }, { slug: 'global_pro' }] },
+        select: { subscriptionPrice: true, days: true, active: true },
+      });
+      if (globalCategory && !globalCategory.active) throw new Error('PRO-подписка недоступна');
       categoryId = 'GLOBAL_PRO';
-      subscriptionDays = 30;
-      amount = 100000; // 1000 RUB in kopecks
-      description = `PRO ПОДПИСКА (ВСЕ ЛИДЫ) на 30 дней`;
+      subscriptionDays = globalCategory && globalCategory.days >= 1 ? Math.min(globalCategory.days, 3650) : 30;
+      amount = globalCategory && globalCategory.subscriptionPrice > 0 ? globalCategory.subscriptionPrice : 1000;
+      description = `PRO ПОДПИСКА (ВСЕ ЛИДЫ) на ${subscriptionDays} дней`;
     } else {
       if (typeof input.categoryId !== 'string' || !UUID.test(input.categoryId)) throw new Error('Некорректная категория');
       const category = await prisma.category.findFirst({ where: { id: input.categoryId, active: true } });
@@ -185,38 +190,57 @@ export async function processYooWebhook(paymentId: string, event: string) {
 }
 
 
+let reconcileRunning = false;
+
 export async function reconcilePayments() {
-  const pendingOrders = await prisma.paymentOrder.findMany({
-    where: {
-      status: { in: ['CREATED', 'PENDING', 'WAITING_FOR_CAPTURE'] },
-      providerPaymentId: { not: null },
-      createdAt: { lt: new Date(Date.now() - 5 * 60 * 1000) }
-    }
-  });
+  const shopId = process.env.YOOKASSA_SHOP_ID?.trim();
+  const secret = process.env.YOOKASSA_SECRET_KEY?.trim();
+  if (!shopId || !secret || reconcileRunning) return 0;
 
-  let reconciled = 0;
-  for (const order of pendingOrders) {
-    if (!order.providerPaymentId) continue;
-    try {
-      const payment = await requestYoo(`/payments/${encodeURIComponent(order.providerPaymentId)}`);
-      
-      if (payment.amount?.currency !== 'RUB' || payment.amount.value !== amountValue(order.amount)) {
-        continue;
-      }
-      if (payment.metadata?.order_id !== order.id) {
-        continue;
-      }
+  reconcileRunning = true;
+  try {
+    const now = Date.now();
+    const pendingOrders = await prisma.paymentOrder.findMany({
+      where: {
+        status: { in: ['CREATED', 'PENDING', 'WAITING_FOR_CAPTURE'] },
+        creditedAt: null,
+        providerPaymentId: { not: null },
+        createdAt: {
+          gt: new Date(now - 7 * 86_400_000),
+          lt: new Date(now - 2 * 60 * 1000),
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 20,
+    });
 
-      if (payment.status === 'succeeded' && payment.paid === true) {
-        await fulfill(order.id, payment);
-        reconciled++;
-      } else if (payment.status === 'canceled') {
-        await prisma.paymentOrder.update({ where: { id: order.id }, data: { status: 'CANCELED' } });
-        reconciled++;
+    let reconciled = 0;
+    for (const order of pendingOrders) {
+      if (!order.providerPaymentId) continue;
+      try {
+        const payment = await requestYoo(`/payments/${encodeURIComponent(order.providerPaymentId)}`);
+        if (payment.amount?.currency !== 'RUB' || payment.amount.value !== amountValue(order.amount)) {
+          continue;
+        }
+        if (payment.metadata?.order_id !== order.id) {
+          continue;
+        }
+        if (payment.status === 'succeeded' && payment.paid === true) {
+          await fulfill(order.id, payment);
+          reconciled++;
+        } else if (payment.status === 'canceled') {
+          const updated = await prisma.paymentOrder.updateMany({
+            where: { id: order.id, creditedAt: null },
+            data: { status: 'CANCELED' },
+          });
+          if (updated.count === 1) reconciled++;
+        }
+      } catch (e) {
+        console.error(`Reconciliation failed for order ${order.id}:`, e);
       }
-    } catch (e) {
-      console.error(`Reconciliation failed for order ${order.id}:`, e);
     }
+    return reconciled;
+  } finally {
+    reconcileRunning = false;
   }
-  return reconciled;
 }

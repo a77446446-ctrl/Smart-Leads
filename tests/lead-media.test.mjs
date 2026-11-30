@@ -122,13 +122,13 @@ test('файлы: импорт, повтор, квота, закрытый HTTP-
 });
 
 test('настройка фотографий проверяет администратора и происхождение запроса', async () => {
-  let admin = false, sameOrigin = false, writes = 0;
+  let admin = false, sameOrigin = false, writes = 0, lastData = null;
   const route = loadTs('src/app/api/admin/category-media/route.ts', {
     'next/server': { NextResponse: { json: Response.json } },
     '@/lib/auth/admin-guard': { adminGuard: async () => admin ? null : Response.json({}, { status: 403 }) },
     '@/lib/same-app-origin': { isSameAppOrigin: () => sameOrigin },
     '@/lib/bounded-json': { readBoundedJson: request => request.json() },
-    '@/lib/prisma': { prisma: { category: { updateMany: async ({ where, data }) => { assert.equal(where.id, 'sport'); assert.equal(data.capturePhotos, true); assert.equal(data.captureVideos, true); writes++; return { count: 1 }; } } } },
+    '@/lib/prisma': { prisma: { category: { updateMany: async ({ where, data }) => { assert.equal(where.id, 'sport'); assert.equal(data.capturePhotos, true); assert.equal(data.captureVideos, true); lastData = data; writes++; return { count: 1 }; } } } },
   });
   const post = body => route.POST(new Request('https://app.example/api/admin/category-media', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
   assert.equal((await post({})).status, 403);
@@ -137,7 +137,13 @@ test('настройка фотографий проверяет админис�
   sameOrigin = true;
   assert.equal((await post({ categoryId: 'sport', capturePhotos: 'true' })).status, 400);
   assert.equal((await post({ categoryId: 'sport', capturePhotos: true, captureVideos: 'true' })).status, 400);
+  assert.equal((await post({ categoryId: 'sport', capturePhotos: true, showReactions: 'false' })).status, 400);
   assert.equal(writes, 0);
   assert.equal((await post({ categoryId: 'sport', capturePhotos: true, captureVideos: true })).status, 200);
   assert.equal(writes, 1);
+  assert.equal(lastData.showReactions, undefined);
+  const res = await post({ categoryId: 'sport', capturePhotos: true, captureVideos: true, showReactions: false });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).showReactions, false);
+  assert.equal(lastData.showReactions, false);
 });

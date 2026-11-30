@@ -58,3 +58,14 @@ test('Next.js закреплён на исправленной Maintenance LTS �
   assert.equal(packageJson.dependencies.next, '15.5.24');
   assert.equal(packageJson.devDependencies['eslint-config-next'], '15.5.24');
 });
+
+test('правила сборки и проверки поставки исключают логи, кэши и локальные секреты', async () => {
+  const [dockerignore, gitignore] = await Promise.all([
+    read('.dockerignore'),
+    read('.gitignore'),
+  ]);
+  for (const pattern of ['.env.*', '.venv', 'data', '__pycache__', '*.log', 'runtime-preview-test', '.next-commercial', 'public/uploads']) {
+    assert.match(dockerignore, new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(gitignore, new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+});

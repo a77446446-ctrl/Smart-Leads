@@ -3,6 +3,7 @@
 import { useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { LegalAcceptanceCard } from '@/components/legal/LegalAcceptanceCard';
+import { Logo } from '@/components/Logo';
 import { useUser } from '@/store/useUser';
 
 const ALLOWED_DESTINATIONS = ['/dashboard', '/my-leads', '/subscriptions'];
@@ -37,8 +38,7 @@ export default function ConsentPage() {
     <main className="min-h-screen bg-[#efefef] px-5 py-8 text-black">
       <div className="mx-auto max-w-md space-y-6">
         <div className="flex items-center justify-center">
-          <div className="bg-black px-3 py-1.5 text-2xl font-black leading-none text-white">ПО</div>
-          <div className="bg-accent px-3 py-1.5 text-2xl font-black leading-none text-black">ДЕЛАМ</div>
+          <Logo className="max-w-sm" />
         </div>
         <section className="border-2 border-black bg-white p-5 shadow-[5px_5px_0_0_#000]">
           <h1 className="text-xl font-black uppercase">Перед началом работы</h1>

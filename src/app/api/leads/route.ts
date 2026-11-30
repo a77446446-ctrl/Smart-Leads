@@ -95,7 +95,7 @@ export async function GET(request: Request) {
         createdAt: true,
         publishedAt: true,
         category: {
-          select: { id: true, name: true, slug: true, paymentMode: true, imageUrl: true },
+          select: { id: true, name: true, slug: true, paymentMode: true, imageUrl: true, showReactions: true },
         },
       },
     }));
@@ -116,7 +116,7 @@ export async function GET(request: Request) {
       const title = isNews ? (cleanedText ? buildLeadTitle(cleanedText) : 'Новость') : isPublic ? lead.title : buildLeadTitle(lead.rawText, lead.title);
       // Тело статистики тоже может содержать контакты: в ответ отдаём только счётчики.
       const sourceEngagement = presentation.engagement?.show
-        ? { ...presentation.engagement, body: '', show: true } : null;
+        ? { ...presentation.engagement, body: '', reactions: lead.category.showReactions === false ? [] : presentation.engagement.reactions } : null;
       return owned ? {
         ...lead,
         sourceEngagement,

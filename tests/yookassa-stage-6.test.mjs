@@ -65,3 +65,34 @@ test('платежи заблокированы без согласий, рек�
   assert.match(route, /requireCurrentUser/);
   assert.match(route, /content-length/);
 });
+
+test('тариф GLOBAL_PRO задаётся в рублях (1000 ₽), а фоновая сверка ЮKassa защищена секретом', async () => {
+  const plans = read('src/app/api/payments/plans/route.ts');
+  const migration = read('prisma/migrations/20261130020000_fix_global_pro_price/migration.sql');
+  const service = read('src/services/yookassa.ts');
+  const reconcileRouteSource = read('src/app/api/internal/payments/reconcile/route.ts');
+
+  assert.match(plans, /subscriptionPrice:\s*1000\b/);
+  assert.doesNotMatch(plans, /subscriptionPrice:\s*100000\b/);
+  assert.match(migration, /"subscriptionPrice"\s*=\s*1000\b/);
+  assert.doesNotMatch(service, /amount\s*=\s*100000\b/);
+  assert.match(reconcileRouteSource, /CRON_SECRET/);
+  assert.match(reconcileRouteSource, /reconcilePayments/);
+});
+
+test('журнал платежей админки различает бонусы, подписки, покупки, пополнения и возвраты', async () => {
+  const { loadTs } = await import('./helpers/load-ts.mjs');
+  const { describeTransactionType } = loadTs('src/lib/transaction-presentation.ts', {});
+  const page = read('src/app/(admin)/admin/payments/page.tsx');
+
+  assert.deepEqual(describeTransactionType('TOPUP'), { label: 'Пополнение', sign: '+', tone: 'credit' });
+  assert.deepEqual(describeTransactionType('ONBOARDING_BONUS'), { label: 'Стартовый бонус', sign: '+', tone: 'credit' });
+  assert.deepEqual(describeTransactionType('SUBSCRIPTION'), { label: 'Оплата подписки', sign: '', tone: 'subscription' });
+  assert.deepEqual(describeTransactionType('BUY'), { label: 'Покупка лида', sign: '-', tone: 'debit' });
+  assert.deepEqual(describeTransactionType('REFUND'), { label: 'Возврат', sign: '-', tone: 'refund' });
+  assert.deepEqual(describeTransactionType('OTHER'), { label: 'Операция', sign: '', tone: 'neutral' });
+
+  assert.match(page, /describeTransactionType/);
+  assert.match(page, /\{presentation\.label\}/);
+  assert.match(page, /\{presentation\.sign\}\{transaction\.amount\} ₽/);
+});
