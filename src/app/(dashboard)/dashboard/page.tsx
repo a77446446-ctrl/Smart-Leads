@@ -15,6 +15,7 @@ export default function DashboardPage() {
   const router = useRouter();
   const focusedLeadId = searchParams.get('lead');
   const [leads, setLeads] = useState<any[]>([]);
+  const [themeCategories, setThemeCategories] = useState<string[]>([]);
   const [theme, setTheme] = useState<ApplicationThemeId | null>(isApplicationThemeId(user?.applicationTheme) ? user.applicationTheme : null);
   const presentation = themePresentation(theme);
   const [loading, setLoading] = useState(true);
@@ -32,15 +33,25 @@ export default function DashboardPage() {
     try {
       if (showLoading) setLoading(true);
       const leadQuery = focusedLeadId ? `&leadId=${encodeURIComponent(focusedLeadId)}` : '';
-      const response = await fetch(`/api/leads?status=NEW&take=200${leadQuery}`, { signal: AbortSignal.timeout(12000) });
+      const [response, categoriesResponse] = await Promise.all([
+        fetch(`/api/leads?status=NEW&take=200${leadQuery}`, { signal: AbortSignal.timeout(12000) }),
+        fetch('/api/preferences/categories', { cache: 'no-store', signal: AbortSignal.timeout(12000) }).catch(() => null),
+      ]);
       if (response.status === 401) {
         setLeads([]);
+        setThemeCategories([]);
         setLoadError('Сессия истекла. Войдите снова, чтобы открыть ленту.');
         return;
       }
       if (!response.ok) throw new Error(`Сервер вернул ${response.status}`);
       const data = await response.json();
       if (!Array.isArray(data)) throw new Error('Сервер вернул неожиданный формат ленты.');
+      if (categoriesResponse?.ok) {
+        const categoriesData = await categoriesResponse.json().catch(() => null);
+        if (Array.isArray(categoriesData)) {
+          setThemeCategories(categoriesData.map((item: { name?: unknown }) => typeof item?.name === 'string' ? item.name : '').filter(Boolean));
+        }
+      }
       const savedTheme = response.headers.get('X-Application-Theme') ?? (focusedLeadId ? data[0]?.publicationTheme : null);
       setTheme(isApplicationThemeId(savedTheme) ? savedTheme : null);
       setLeads(data);
@@ -96,8 +107,8 @@ export default function DashboardPage() {
     }
   };
 
-  // Extract unique categories and cities from available leads
-  const availableCategories = Array.from(new Set(leads.map(l => l.category?.name))).filter(Boolean);
+  // Extract unique categories and cities from active theme categories and available leads
+  const availableCategories = Array.from(new Set([...themeCategories, ...leads.map(l => l.category?.name)])).filter(Boolean);
   const availableCities = Array.from(new Set(leads.flatMap(lead => {
     const city = knownLeadCity(lead.city);
     return city ? [city] : [];

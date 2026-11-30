@@ -125,3 +125,41 @@ test('прямой запрос покупки бесплатной публик
   assert.equal((await response.json()).code, 'PUBLICATION_NOT_PURCHASABLE');
   assert.equal(unexpected, 0);
 });
+
+test('платная тема показывает только свои лиды и не подтягивает старые категории без темы', async () => {
+  const leads = [
+    {
+      id: 'job-1', rawText: 'Требуется грузчик +79991234567', title: 'Грузчик',
+      category: { id: 'c1', slug: 'jobs-gruzchiki', name: 'Грузчики', theme: 'jobs' },
+      accessMode: 'CONTACT', publicationTheme: 'jobs', phone: '+79991234567', media: [],
+    },
+    {
+      id: 'legacy-news', rawText: 'Музыканты шоу-бизнес +79991234567', title: 'Музыканты',
+      category: { id: 'c2', slug: 'culture', name: 'Культура и шоу-бизнес', theme: null },
+      accessMode: 'CONTACT', publicationTheme: null, phone: '+79991234567', media: [],
+    },
+  ];
+  const matchesCondition = (lead, condition) => {
+    if (condition.OR) return condition.OR.some(item => matchesCondition(lead, item));
+    if (Object.hasOwn(condition, 'publicationTheme') && lead.publicationTheme !== condition.publicationTheme) return false;
+    if (condition.category?.is) return condition.category.is.theme === lead.category.theme;
+    return true;
+  };
+  const route = loadTs('src/app/api/leads/route.ts', {
+    'next/server': next,
+    '@/lib/auth/current-user': { AuthenticationError, requireCurrentUser: async () => ({ id: 'reader' }) },
+    '@/lib/prisma': { prisma: {
+      setting: { findUnique: async () => ({ value: 'jobs' }) },
+      lead: { findMany: async ({ where }) => leads.filter(lead =>
+        lead.accessMode === where.accessMode && (where.AND ?? []).every(cond => matchesCondition(lead, cond)),
+      ) },
+    } },
+    '@/lib/lead-engagement': engagement, '@/lib/application-theme': themeSettings,
+    '@/lib/publication-policy': publicationPolicy, '@/lib/redact-contact': contacts,
+    '@/lib/lead-title': titles, '@/lib/lead-content': content,
+  });
+  const response = await route.GET(new Request('https://app.example/api/leads'));
+  assert.equal(response.status, 200);
+  const rows = await response.json();
+  assert.deepEqual(rows.map(row => row.id), ['job-1']);
+});
