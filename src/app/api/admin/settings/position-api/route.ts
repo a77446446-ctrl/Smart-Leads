@@ -11,6 +11,7 @@ import {
   PositionApiError,
   testPositionApiModel,
   type PositionApiConfig,
+  type PositionApiKeyStatus,
 } from '@/lib/position-api';
 import { prisma } from '@/lib/prisma';
 import { isSameAppOrigin } from '@/lib/same-app-origin';
@@ -45,6 +46,15 @@ function catalogError(failure: PositionApiError) {
   return `Не удалось загрузить список моделей. ${failure.message}`;
 }
 
+function keyStatusFromCatalog(failure: PositionApiError | null): PositionApiKeyStatus {
+  switch (failure?.providerStatus) {
+    case 401: return 'inactive';
+    case 402: return 'no-funds';
+    case 403: return 'restricted';
+    default: return failure ? 'unavailable' : 'active';
+  }
+}
+
 async function saveConfig(config: PositionApiConfig, current: { value: string } | null) {
   const value = encryptPositionApiConfig(config);
   const result = current
@@ -58,17 +68,22 @@ export async function GET(request?: NextRequest) {
   if (denied) return denied;
 
   try {
+    const statusOnly = request?.nextUrl.searchParams.get('status') === '1';
     const current = await prisma.setting.findUnique({ where: setting, select: { value: true } });
     const balanceOnly = request?.nextUrl.searchParams.get('balance') === '1';
-    if (!current) return balanceOnly
-      ? json({ balance: null, balanceError: 'API-ключ PositionAPI ещё не сохранён.' })
-      : json({ configured: false, model: null, models: [] });
+    if (!current) {
+      if (statusOnly) return json({ keyStatus: 'inactive' });
+      return balanceOnly
+        ? json({ balance: null, balanceError: 'API-ключ PositionAPI ещё не сохранён.' })
+        : json({ configured: false, model: null, models: [] });
+    }
 
     let config;
     try {
       config = decryptPositionApiConfig(current.value);
     } catch {
       const error = 'Сохранённый ключ не удалось открыть. Введите ключ повторно.';
+      if (statusOnly) return json({ keyStatus: 'unavailable' });
       if (balanceOnly) return json({ balance: null, balanceError: error });
       return json({
         configured: true,
@@ -79,6 +94,10 @@ export async function GET(request?: NextRequest) {
       });
     }
 
+    if (statusOnly) {
+      const { failure } = await readCatalog(config.apiKey);
+      return json({ keyStatus: keyStatusFromCatalog(failure) });
+    }
     if (balanceOnly) return json(await readBalance(config.apiKey));
 
     const [catalog, balance] = await Promise.all([
@@ -89,6 +108,7 @@ export async function GET(request?: NextRequest) {
       configured: true,
       model: config.model,
       models: catalog.models,
+      keyStatus: keyStatusFromCatalog(catalog.failure),
       ...(config.modelTestedAt ? { modelTestedAt: config.modelTestedAt } : {}),
       ...(catalog.failure ? { error: catalogError(catalog.failure) } : {}),
       ...balance,

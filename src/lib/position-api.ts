@@ -18,10 +18,12 @@ export interface PositionApiBalance {
   remaining: number;
 }
 
+export type PositionApiKeyStatus = 'active' | 'inactive' | 'restricted' | 'no-funds' | 'unavailable';
+
 export class PositionApiError extends Error {
   readonly status: number;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, readonly providerStatus?: number) {
     super(message);
     this.status = status;
   }
@@ -104,13 +106,13 @@ async function positionApiRequest(path: '/v1/models' | '/v1/chat/completions' | 
       case 400:
         throw new PositionApiError('PositionAPI отклонил параметры запроса.', 422);
       case 401:
-        throw new PositionApiError('PositionAPI отклонил API-ключ.', 422);
+        throw new PositionApiError('PositionAPI отклонил API-ключ.', 422, response.status);
       case 402:
-        throw new PositionApiError('Недостаточно средств в PositionAPI.', 402);
+        throw new PositionApiError('Недостаточно средств в PositionAPI.', 402, response.status);
       case 403:
         throw new PositionApiError(path === '/v1/chat/completions'
           ? 'PositionAPI отклонил запрос к модели (HTTP 403). Проверьте доступ к модели и разрешённые IP для ключа.'
-          : 'PositionAPI отказал в доступе (HTTP 403). Проверьте ограничения ключа.', 422);
+          : 'PositionAPI отказал в доступе (HTTP 403). Проверьте ограничения ключа.', 422, response.status);
       case 404:
         throw new PositionApiError('Модель или метод недоступны в PositionAPI.', 422);
       case 429:

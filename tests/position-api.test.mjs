@@ -110,7 +110,7 @@ test('администратор подключает PositionAPI, сохран�
   assert.deepEqual(provider.decryptPositionApiConfig(stored), { apiKey, model });
   const config = await route.GET();
   assert.equal(config.headers.get('Cache-Control'), 'no-store');
-  assert.deepEqual(await config.json(), { configured: true, model, models: [model], balance });
+  assert.deepEqual(await config.json(), { configured: true, model, models: [model], keyStatus: 'active', balance });
   const catalogsBeforeBalance = catalogRequests;
   const balanceRequest = { nextUrl: new URL(`${origin}/api/admin/settings/position-api?balance=1`) };
   assert.deepEqual(await (await route.GET(balanceRequest)).json(), { balance });
@@ -120,13 +120,29 @@ test('администратор подключает PositionAPI, сохран�
   assert.deepEqual(tested, { success: true, totalTokens: 23, modelTestedAt: tested.modelTestedAt });
   assert.equal(testRequests, 1);
 
+  const statusRequest = { nextUrl: new URL(`${origin}/api/admin/settings/position-api?status=1`) };
+  const fetchCountBeforeStatus = globalThis.fetch.mock.callCount();
+  const catalogCountBeforeStatus = catalogRequests;
+  for (const [httpStatus, keyStatus] of [
+    [200, 'active'], [401, 'inactive'], [403, 'restricted'], [402, 'no-funds'],
+    [503, 'unavailable'], [429, 'unavailable'], [200, 'active'],
+  ]) {
+    catalogStatus = httpStatus;
+    const status = await route.GET(statusRequest);
+    assert.equal(status.headers.get('Cache-Control'), 'no-store');
+    assert.deepEqual(await status.json(), { keyStatus });
+  }
+  assert.equal(catalogRequests - catalogCountBeforeStatus, 7);
+  assert.equal(globalThis.fetch.mock.callCount() - fetchCountBeforeStatus, 7);
+  assert.equal(testRequests, 1);
+
   balanceResponse = { tokens: null };
   assert.deepEqual(await (await route.GET()).json(), {
-    configured: true, model, models: [model], balance: null, modelTestedAt: tested.modelTestedAt,
+    configured: true, model, models: [model], keyStatus: 'active', balance: null, modelTestedAt: tested.modelTestedAt,
   });
   balanceResponse = { tokens: { ...balance, remaining: -1 } };
   assert.deepEqual(await (await route.GET()).json(), {
-    configured: true, model, models: [model], balance: null,
+    configured: true, model, models: [model], keyStatus: 'active', balance: null,
     modelTestedAt: tested.modelTestedAt,
     balanceError: 'Не удалось получить остаток токенов. PositionAPI вернул некорректный остаток токенов.',
   });

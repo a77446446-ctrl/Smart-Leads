@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { PositionApiBalance } from '@/lib/position-api';
+import { CheckCircle2 } from 'lucide-react';
+import type { PositionApiBalance, PositionApiKeyStatus } from '@/lib/position-api';
 import { AiApiKeyField } from './AiApiKeyField';
 
 const endpoint = '/api/admin/settings/position-api';
+const keyCheckIntervalMs = 15_000;
 const inputClass = 'min-w-0 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder:text-zinc-500';
 const buttonClass = 'min-h-9 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50';
 
@@ -13,6 +15,7 @@ interface SettingsResponse {
   model: string | null;
   models: string[];
   keyUnreadable?: boolean;
+  keyStatus?: PositionApiKeyStatus;
   modelTestedAt?: string | null;
   error?: string;
   balance?: PositionApiBalance | null;
@@ -25,6 +28,14 @@ const formatTokens = new Intl.NumberFormat('ru-RU');
 const formatVerification = new Intl.DateTimeFormat('ru-RU', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Moscow',
 });
+
+const keyStatusLabels: Record<PositionApiKeyStatus, { label: string; color: string }> = {
+  active: { label: 'Ключ активен', color: 'text-green-400' },
+  inactive: { label: 'Ключ неактивен', color: 'text-red-400' },
+  restricted: { label: 'Доступ к каталогу ограничен', color: 'text-amber-300' },
+  'no-funds': { label: 'Недостаточно средств', color: 'text-red-400' },
+  unavailable: { label: 'Проверка ключа недоступна', color: 'text-amber-300' },
+};
 
 function mergeBalance(current: SettingsResponse | null, { balance, balanceError }: BalanceResponse) {
   return current ? { ...current, balance: balanceError ? current.balance : balance, balanceError } : current;
@@ -54,6 +65,7 @@ export function PositionApiSettings({ parserRunning, lastParserRun, providerSave
   const balanceRefreshPending = useRef(false);
   const observedParserRun = useRef(lastParserRun);
   const configured = settings?.configured;
+  const keyUnreadable = settings?.keyUnreadable;
   const hasNewKey = Boolean(apiKey.trim());
 
   useEffect(() => {
@@ -75,6 +87,39 @@ export function PositionApiSettings({ parserRunning, lastParserRun, providerSave
 
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    if (!configured || keyUnreadable || loading || action) return;
+
+    const controller = new AbortController();
+    let checking = false;
+    async function checkKeyStatus() {
+      if (checking || document.hidden) return;
+      checking = true;
+      let keyStatus: PositionApiKeyStatus = 'unavailable';
+      try {
+        const response = await fetch(`${endpoint}?status=1`, {
+          cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+        });
+        keyStatus = (await readResponse<{ keyStatus: PositionApiKeyStatus }>(response)).keyStatus ?? 'unavailable';
+      } catch {
+        // При сетевом сбое состояние ключа неизвестно до следующей проверки.
+      } finally {
+        checking = false;
+      }
+      if (!controller.signal.aborted) {
+        setSettings(current => current ? { ...current, keyStatus } : current);
+      }
+    }
+
+    const interval = window.setInterval(checkKeyStatus, keyCheckIntervalMs);
+    document.addEventListener('visibilitychange', checkKeyStatus);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', checkKeyStatus);
+    };
+  }, [action, configured, keyUnreadable, loading]);
 
   useEffect(() => {
     if (lastParserRun > observedParserRun.current) balanceRefreshPending.current = true;
@@ -124,7 +169,7 @@ export function PositionApiSettings({ parserRunning, lastParserRun, providerSave
 
       if (nextAction === 'test-model') {
         const { totalTokens, modelTestedAt } = await readResponse<{ totalTokens?: number | null; modelTestedAt: string }>(response);
-        setSettings(current => current ? { ...current, modelTestedAt } : current);
+        setSettings(current => current ? { ...current, modelTestedAt, keyStatus: 'active' } : current);
         balanceRefreshPending.current = true;
         setStatus(typeof totalTokens === 'number'
           ? `Модель ответила. Токенов в отчёте модели — ${formatTokens.format(totalTokens)}.`
@@ -145,7 +190,9 @@ export function PositionApiSettings({ parserRunning, lastParserRun, providerSave
       }
 
       const data = await readResponse<SettingsResponse & { totalTokens?: number | null }>(response);
-      setSettings(current => nextAction === 'save-model' ? { ...current, error: undefined, ...data } : data);
+      setSettings(current => nextAction === 'save-model'
+        ? { ...current, error: undefined, ...data, keyStatus: 'active' }
+        : { ...data, keyStatus: 'active' });
       setModel(data.model ?? '');
       if (replacesKey) {
         setApiKey('');
@@ -176,6 +223,8 @@ export function PositionApiSettings({ parserRunning, lastParserRun, providerSave
   const manualModel = hasNewKey && manualModelAllowed && !hasModels && !settings?.model;
   const testsNewKey = hasNewKey && Boolean(model.trim());
   const modelTestedAt = Date.parse(settings?.modelTestedAt ?? '');
+  const keyStatus = settings?.keyStatus;
+  const badge = keyStatus ? keyStatusLabels[keyStatus] : null;
 
   return (
     <section className="space-y-3 border-t border-zinc-700 pt-4" aria-labelledby="position-api-title">
@@ -183,9 +232,10 @@ export function PositionApiSettings({ parserRunning, lastParserRun, providerSave
         <h2 id="position-api-title" className="text-[10px] font-bold uppercase tracking-widest text-white">
           PositionAPI
         </h2>
-        {settings?.configured && (
-          <span className={settings.keyUnreadable ? 'text-xs text-amber-300' : 'text-xs text-zinc-300'}>
-            {hasNewKey ? 'Новый ключ ещё не сохранён' : settings.keyUnreadable ? 'Подключите ключ повторно' : 'Ключ сохранён'}
+        {configured && (
+          <span role="status" className={`flex items-center gap-1.5 text-xs ${hasNewKey ? 'text-zinc-300' : keyUnreadable ? 'text-amber-300' : badge?.color ?? 'text-zinc-300'}`}>
+            {!hasNewKey && !keyUnreadable && keyStatus === 'active' && <CheckCircle2 size={14} aria-hidden="true" />}
+            {hasNewKey ? 'Новый ключ ещё не сохранён' : keyUnreadable ? 'Подключите ключ повторно' : badge?.label ?? 'Проверяем ключ…'}
           </span>
         )}
       </div>
