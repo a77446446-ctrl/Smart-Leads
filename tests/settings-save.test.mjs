@@ -43,6 +43,9 @@ test('пакетное сохранение проверяет ключи и в�
     '@/lib/same-app-origin': { isSameAppOrigin: () => true },
     '@/lib/bounded-json': { readBoundedJson: request => request.json() },
     '@/lib/ai-analysis-settings': loadTs('src/lib/ai-analysis-settings.ts', {}),
+    '@/lib/admin-settings-keys': loadTs('src/lib/admin-settings-keys.ts', {
+      '@/lib/ai-analysis-settings': loadTs('src/lib/ai-analysis-settings.ts', {}),
+    }),
     '@/lib/security/secret-mask': { isSecretSettingKey: key => key === 'maks_ai_api_key', SECRET_MASK: 'MASK' },
     '@/lib/prisma': { prisma: { $transaction: async (callback, options) => {
       transactions++; assert.equal(options.timeout, 10000);

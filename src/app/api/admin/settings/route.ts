@@ -5,6 +5,7 @@ import { isSecretSettingKey, POSITION_API_SETTING_KEY, SECRET_MASK } from '@/lib
 import { isInstanceSettingKey } from '@/lib/instance-config';
 import { APPLICATION_THEME_SETTING_KEY } from '@/lib/application-theme';
 import { AI_ENABLED_KEY, AI_PROVIDER_KEY, isAiProvider } from '@/lib/ai-analysis-settings';
+import { editableSettingsKeys } from '@/lib/admin-settings-keys';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +37,9 @@ export async function GET(request?: NextRequest) {
       return NextResponse.json([await readActiveTargetChats()], { headers: { 'Cache-Control': 'no-store' } });
     }
     const [settings, activeTargetChats] = await Promise.all([
-      prisma.setting.findMany({ where: { key: { not: POSITION_API_SETTING_KEY } } }),
+      prisma.setting.findMany({ where: { key: view === 'base'
+        ? { in: [...editableSettingsKeys, 'sync_logs', 'maks_parser_last_run'] }
+        : { not: POSITION_API_SETTING_KEY } } }),
       view === 'base' ? null : readActiveTargetChats(),
     ]);
     const displaySettings = settings.filter((setting) => setting.key !== 'maks_active_target_chats' && setting.key !== APPLICATION_THEME_SETTING_KEY && !isInstanceSettingKey(setting.key));
@@ -45,8 +48,8 @@ export async function GET(request?: NextRequest) {
       isSecretSettingKey(setting.key) ? { ...setting, value: SECRET_MASK } : setting,
     ), { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
-    console.error('Error fetching settings:', error);
-    return NextResponse.json({ error: 'Failed to fetch settings' }, { status: 500 });
+    console.error('[НАСТРОЙКИ] Ошибка чтения из базы:', error);
+    return NextResponse.json({ error: 'Не удалось прочитать настройки из базы' }, { status: 500 });
   }
 }
 

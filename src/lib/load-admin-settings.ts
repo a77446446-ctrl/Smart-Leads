@@ -10,6 +10,15 @@ async function readSettings(url: string, signal: AbortSignal, timeoutMs: number)
     if (!response.ok) {
       if (response.status === 401) throw new Error('Сессия истекла. Войдите повторно.');
       if (response.status === 403) throw new Error('Нет доступа к настройкам администратора.');
+      if (response.status === 500) {
+        const body = await response.json().catch(() => null);
+        const reason = body?.error === 'Не удалось проверить права администратора'
+          ? 'Сервер не смог проверить права администратора'
+          : body?.error === 'Не удалось прочитать настройки из базы'
+            ? 'Сервер не смог прочитать настройки из базы'
+            : 'Произошла внутренняя ошибка сервера';
+        throw new RetryableSettingsLoadError(`${reason} (HTTP 500). Повторите загрузку.`);
+      }
       const message = `Не удалось прочитать настройки. Сервер вернул HTTP ${response.status}.`;
       if ([502, 503, 504].includes(response.status)) throw new RetryableSettingsLoadError(message);
       throw new Error(message);

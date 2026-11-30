@@ -5,15 +5,11 @@ import { readBoundedJson } from '@/lib/bounded-json';
 import { isSameAppOrigin } from '@/lib/same-app-origin';
 import { isSecretSettingKey, SECRET_MASK } from '@/lib/security/secret-mask';
 import { AI_ENABLED_KEY, AI_PROVIDER_KEY, isAiProvider } from '@/lib/ai-analysis-settings';
+import { editableSettingsKeys } from '@/lib/admin-settings-keys';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'no-store' };
-const editableKeys = new Set([
-  'maks_main_channel', 'maks_ai_api_key', AI_ENABLED_KEY, AI_PROVIDER_KEY, 'maks_spam_keywords',
-  'maks_monetization_enabled', 'maks_welcome_bonus_enabled', 'maks_welcome_bonus_amount',
-  'maks_parsing_chats', 'maks_parser_auto', 'maks_parser_interval', 'lead_retention_days',
-  'maks_parser_time_start', 'maks_parser_time_end', 'maks_parser_time_enabled', 'maks_connection_mode',
-]);
+const editableKeys = new Set(editableSettingsKeys);
 
 export async function POST(request: Request) {
   const denied = await adminGuard();

@@ -5,6 +5,15 @@ import { loadTs } from './helpers/load-ts.mjs';
 const json = (body, init) => Response.json(body, init);
 const { loadAdminSettings } = loadTs('src/lib/load-admin-settings.ts', {});
 
+test('форма восстанавливается после одиночного HTTP 500, а повторный сбой не подменяет настройки', async t => {
+  const rows = [{ key: 'maks_parsing_chats', value: '["сохранённый чат"]' }];
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async () => ++attempts === 2 ? json(rows) : json({}, { status: 500 }));
+  assert.deepEqual(await loadAdminSettings(new AbortController().signal), rows);
+  await assert.rejects(loadAdminSettings(new AbortController().signal), /HTTP 500/);
+  assert.equal(attempts, 4);
+});
+
 test('загрузка настроек повторяет прерванный запрос и показывает русскую ошибку, если сбой повторился', async t => {
   const rows = [{ key: 'maks_parsing_chats', value: '[]' }];
   let attempts = 0;
@@ -74,6 +83,9 @@ test('сохранённые настройки и чат загружаются
     '@/lib/instance-config': { isInstanceSettingKey: () => false },
     '@/lib/application-theme': loadTs('src/lib/application-theme.ts', {}),
     '@/lib/ai-analysis-settings': loadTs('src/lib/ai-analysis-settings.ts', {}),
+    '@/lib/admin-settings-keys': loadTs('src/lib/admin-settings-keys.ts', {
+      '@/lib/ai-analysis-settings': loadTs('src/lib/ai-analysis-settings.ts', {}),
+    }),
   });
   const chat = [{ name: 'Рабочий чат', url: 'https://web.max.ru/a/#@example', parseAll: true }];
   for (const [key, value] of Object.entries({ maks_parsing_chats: JSON.stringify(chat), maks_parser_auto: 'true', maks_parser_interval: '300' })) {
@@ -96,10 +108,12 @@ test('сохранённые настройки и чат загружаются
   assert.equal(loaded.maks_parser_auto, 'true');
   assert.equal(loaded.maks_parser_interval, '300');
   assert.equal(targetReads, 1);
+  rows.set('unrelated_integration', 'служебные данные');
   const base = await route.GET({ nextUrl: new URL('https://app.example/api/admin/settings?view=base') });
   const baseRows = Object.fromEntries((await base.json()).map(row => [row.key, row.value]));
   assert.deepEqual(JSON.parse(baseRows.maks_parsing_chats), chat);
   assert.equal(baseRows.maks_active_target_chats, undefined);
+  assert.equal(baseRows.unrelated_integration, undefined);
   assert.equal(targetReads, 1);
   const registry = await route.GET({ nextUrl: new URL('https://app.example/api/admin/settings?view=target-chats') });
   const registryRows = await registry.json();
