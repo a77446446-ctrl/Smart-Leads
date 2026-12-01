@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { APPLICATION_THEMES } from '@/lib/application-theme';
 
 type Field = { value: string; configured: boolean };
 type Snapshot = Record<string, Field>;
@@ -16,10 +17,19 @@ const groups: Array<{ title: string; description: string; fields: Definition[] }
     ],
   },
   {
-    title: 'Telegram', description: 'Пара Client ID и Client Secret для входа пользователей на сайт. Оба значения выдаёт BotFather в разделе Login Widget выбранного бота.',
+    title: 'Telegram · Вход', description: 'Пара Client ID и Client Secret для входа пользователей на сайт. Оба значения выдаёт BotFather в разделе Login Widget выбранного бота.',
     fields: [
       { key: 'TELEGRAM_CLIENT_ID', label: 'Client ID', hint: 'Числовой ID из раздела Login Widget.' },
       { key: 'TELEGRAM_CLIENT_SECRET', label: 'Client Secret', hint: 'Вставьте секрет из Login Widget. Сервер использует его для подтверждения входа через Telegram.', secret: true },
+    ],
+  },
+  {
+    title: 'Telegram · Публикация лидов', description: 'Добавьте бота в группу с правом отправки сообщений или в администраторы канала с правом публикации. После включения бот отправит действующие лиды выбранных тем и продолжит отправлять новые.',
+    fields: [
+      { key: 'TELEGRAM_BOT_TOKEN', label: 'Токен бота Telegram', hint: 'Токен Bot API из BotFather. Сохраните его перед пробной отправкой.', secret: true },
+      { key: 'TELEGRAM_PUBLISH_CHAT_ID', label: 'ID группы или канала', hint: 'Вставьте отрицательное число. Например, для ссылки t.me/c/1234567890/42 ID будет -1001234567890.' },
+      { key: 'TELEGRAM_PUBLISH_THEMES', label: 'Темы для публикации', hint: 'Если ничего не выбрано, публикуются все темы.' },
+      { key: 'TELEGRAM_PUBLISH_ENABLED', label: 'Автопубликация', hint: 'Сохраните токен и ID чата, отправьте пробное сообщение, затем включите автопубликацию.' },
     ],
   },
   {
@@ -52,6 +62,7 @@ export default function InstancePage() {
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [deliveryStatus, setDeliveryStatus] = useState('');
   const isSelfEmployed = draft.LEGAL_OPERATOR_TYPE === 'SELF_EMPLOYED';
 
   useEffect(() => {
@@ -64,6 +75,32 @@ export default function InstancePage() {
       })
       .catch(cause => setError(cause instanceof Error ? cause.message : 'Ошибка загрузки'));
   }, []);
+
+  async function checkTelegramDelivery() {
+    try {
+      const response = await fetch('/api/admin/telegram-publishing', { cache: 'no-store' });
+      const data = await response.json() as { last?: { status: string; lastError: string | null; updatedAt: string }; error?: string };
+      if (!response.ok) throw new Error(data.error || 'Не удалось прочитать состояние публикаций.');
+      const last = data.last;
+      setDeliveryStatus(last ? last.lastError || (last.status === 'SENT'
+        ? `Последняя отправка: ${new Date(last.updatedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК`
+        : 'Лид отправляется…') : 'Отправленных лидов пока нет.');
+    } catch (cause) {
+      setDeliveryStatus(cause instanceof Error ? cause.message : 'Не удалось прочитать состояние публикаций.');
+    }
+  }
+
+  async function testTelegramDelivery() {
+    setBusy('telegram-test'); setError(''); setMessage('');
+    try {
+      const response = await fetch('/api/admin/telegram-publishing', { method: 'POST' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Не удалось отправить пробное сообщение.');
+      setMessage('Пробное сообщение отправлено в Telegram.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Не удалось отправить пробное сообщение.');
+    } finally { setBusy(''); }
+  }
 
   async function save(key: string, clear = false) {
     setBusy(key); setError(''); setMessage('');
@@ -104,13 +141,36 @@ export default function InstancePage() {
         {group.fields.map(field => {
           const inactive = isSelfEmployed && field.inactiveForSelfEmployed;
           const label = isSelfEmployed && field.key === 'LEGAL_OPERATOR_NAME' ? 'ФИО' : field.label;
+          const value = draft[field.key] || '';
+          const selectedThemes = value.split(',').filter(Boolean);
+          const change = (next: string) => setDraft(previous => ({ ...previous, [field.key]: next }));
+          const controlClass = 'min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white';
+          const control = field.key === 'LEGAL_OPERATOR_TYPE' ? (
+            <select id={field.key} value={value || 'SOLE_PROPRIETOR'} onChange={event => change(event.target.value)} className={controlClass}>
+              <option value="SOLE_PROPRIETOR">ИП</option><option value="COMPANY">Организация</option><option value="SELF_EMPLOYED">Самозанятый без ИП</option>
+            </select>
+          ) : field.key === 'TELEGRAM_PUBLISH_ENABLED' ? (
+            <select id={field.key} value={value || 'false'} onChange={event => change(event.target.value)} className={controlClass}>
+              <option value="false">Выключена</option><option value="true">Включена</option>
+            </select>
+          ) : field.key === 'TELEGRAM_PUBLISH_THEMES' ? (
+            <div id={field.key} role="group" aria-label={label} className="grid w-full gap-2 sm:grid-cols-2">
+              {APPLICATION_THEMES.map(theme => {
+                const checked = selectedThemes.includes(theme.id);
+                return <label key={theme.id} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={checked} onChange={() => change((checked ? selectedThemes.filter(id => id !== theme.id) : [...selectedThemes, theme.id]).join(','))} />
+                  {theme.name}
+                </label>;
+              })}
+            </div>
+          ) : (
+            <input id={field.key} type={field.secret ? 'password' : 'text'} autoComplete="off" disabled={inactive} value={inactive ? '' : value} onChange={event => change(event.target.value)} placeholder={inactive ? '' : field.secret && snapshot[field.key]?.configured ? 'Сохранено — введите новое значение только для замены' : 'Введите значение'} className={`${controlClass} disabled:opacity-40`} />
+          );
           return <div key={field.key} className="border-t border-zinc-700 pt-5">
-            <label htmlFor={field.key} className="block text-sm font-bold">{label}</label>
+            {field.key === 'TELEGRAM_PUBLISH_THEMES' ? <p className="text-sm font-bold">{label}</p> : <label htmlFor={field.key} className="block text-sm font-bold">{label}</label>}
             <p className="mt-1 text-xs text-zinc-400">{inactive ? 'Поле доступно для ИП и организаций.' : field.hint}</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              {field.key === 'LEGAL_OPERATOR_TYPE' ? <select id={field.key} value={draft[field.key] || 'SOLE_PROPRIETOR'} onChange={event => setDraft({ ...draft, [field.key]: event.target.value })} className="min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white">
-                <option value="SOLE_PROPRIETOR">ИП</option><option value="COMPANY">Организация</option><option value="SELF_EMPLOYED">Самозанятый без ИП</option>
-              </select> : <input id={field.key} type={field.secret ? 'password' : 'text'} autoComplete="off" disabled={inactive} value={inactive ? '' : draft[field.key] || ''} onChange={event => setDraft({ ...draft, [field.key]: event.target.value })} placeholder={inactive ? '' : field.secret && snapshot[field.key]?.configured ? 'Сохранено — введите новое значение только для замены' : 'Введите значение'} className="min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white disabled:opacity-40" />}
+              {control}
               <button type="button" disabled={inactive || Boolean(busy) || !snapshot[field.key] || (field.secret && !draft[field.key])} onClick={() => save(field.key)} className="rounded-lg bg-accent px-5 py-3 font-bold text-black disabled:opacity-40">Сохранить</button>
               {field.secret && snapshot[field.key]?.configured && <button type="button" disabled={Boolean(busy)} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 px-3 py-3 text-sm">Удалить</button>}
             </div>
@@ -119,6 +179,13 @@ export default function InstancePage() {
         })}
       </div>
       {group.title === 'MAX' && <button type="button" disabled={Boolean(busy)} onClick={connectMaxWebhook} className="mt-6 rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">Подключить webhook MAX</button>}
+      {group.title === 'Telegram · Публикация лидов' && <div className="mt-6 space-y-3">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={Boolean(busy) || !snapshot.TELEGRAM_BOT_TOKEN?.configured || !snapshot.TELEGRAM_PUBLISH_CHAT_ID?.configured} onClick={testTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">Отправить пробное сообщение</button>
+          <button type="button" onClick={checkTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold">Проверить состояние</button>
+        </div>
+        {deliveryStatus && <p role="status" className="text-sm text-zinc-300">{deliveryStatus}</p>}
+      </div>}
     </section>)}
   </main>;
 }

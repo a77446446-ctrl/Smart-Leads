@@ -1,0 +1,43 @@
+import { NextResponse } from 'next/server';
+import { adminGuard } from '@/lib/auth/admin-guard';
+import { readTelegramPublishingConfig } from '@/lib/instance-config';
+import { prisma } from '@/lib/prisma';
+import { isSameAppOrigin } from '@/lib/same-app-origin';
+import { sendTelegramPublication, TelegramPublishError } from '@/lib/telegram-bot-publishing';
+import { isTelegramBotToken, isTelegramGroupId } from '@/lib/telegram-publishing-settings';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const denied = await adminGuard();
+  if (denied) return denied;
+
+  try {
+    const config = await readTelegramPublishingConfig();
+    const last = config.chatId ? await prisma.telegramDelivery.findFirst({
+      where: { chatId: config.chatId }, orderBy: { updatedAt: 'desc' },
+      select: { status: true, lastError: true, updatedAt: true },
+    }) : null;
+    return NextResponse.json({ last }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch {
+    return NextResponse.json({ error: 'Не удалось прочитать состояние публикаций.' }, { status: 503 });
+  }
+}
+
+export async function POST(request: Request) {
+  const denied = await adminGuard();
+  if (denied) return denied;
+  if (!isSameAppOrigin(request)) return NextResponse.json({ error: 'Запрос с другого сайта запрещён.' }, { status: 403 });
+
+  try {
+    const { token, chatId } = await readTelegramPublishingConfig();
+    if (!isTelegramBotToken(token) || !isTelegramGroupId(chatId)) {
+      return NextResponse.json({ error: 'Сначала сохраните токен бота и ID группы или канала.' }, { status: 400 });
+    }
+    await sendTelegramPublication(token, chatId, 'Smart Leads подключён. Это пробное сообщение из настроек интеграции.');
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof TelegramPublishError ? error.message : 'Не удалось отправить пробное сообщение.' }, { status: 502 });
+  }
+}

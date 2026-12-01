@@ -152,6 +152,7 @@ model Lead {
   deletedAt     DateTime?
   purchases     Purchase[]
   botDeliveries BotDelivery[]
+  telegramDeliveries TelegramDelivery[]
 
   @@index([categoryId, status, deletedAt, createdAt])
   @@index([contentFingerprint, duplicateOfId])
@@ -213,6 +214,21 @@ model BotDelivery {
 
   @@index([status, availableAt])
   @@index([userId])
+  @@index([leadId])
+}
+
+model TelegramDelivery {
+  chatId      String
+  leadId      String
+  lead        Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  status      String
+  availableAt DateTime
+  lastError   String?
+  updatedAt   DateTime @updatedAt
+
+  @@id([chatId, leadId])
+  @@index([chatId, status, availableAt])
+  @@index([chatId, updatedAt])
   @@index([leadId])
 }
 

@@ -32,7 +32,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof RangeError) return NextResponse.json({ error: 'Слишком большой запрос' }, { status: 413 });
     if (error instanceof SyntaxError) return NextResponse.json({ error: 'Некорректный JSON' }, { status: 400 });
-    if (error instanceof Error && /^Неизвестный|^Некорректн|^Укажите|^ИНН |^ОГРН|^Код НДС|^Никнейм|^Секрет webhook|^Client Secret/.test(error.message)) {
+    if (error instanceof Error && /^Неизвестный|^Некорректн|^Укажите|^Выберите темы Telegram|^ИНН |^ОГРН|^Код НДС|^Никнейм|^Секрет webhook|^Client Secret/.test(error.message)) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     console.error('[НАСТРОЙКИ ЭКЗЕМПЛЯРА]', error instanceof Error ? error.message : 'неизвестная ошибка');

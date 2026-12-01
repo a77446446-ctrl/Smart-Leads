@@ -2,10 +2,12 @@ import 'server-only';
 
 import { prisma } from '@/lib/prisma';
 import { decryptInstanceValue, encryptInstanceValue } from '@/lib/instance-secrets';
+import { TELEGRAM_PUBLISH_FIELDS, isTelegramBotToken, isTelegramGroupId, parseTelegramThemes } from '@/lib/telegram-publishing-settings';
 
 export const INSTANCE_FIELDS = [
   'MAX_BOT_TOKEN', 'MAX_BOT_USERNAME', 'MAX_WEBHOOK_SECRET',
   'TELEGRAM_CLIENT_ID', 'TELEGRAM_CLIENT_SECRET',
+  ...TELEGRAM_PUBLISH_FIELDS,
   'YOOKASSA_SHOP_ID', 'YOOKASSA_SECRET_KEY', 'YOOKASSA_VAT_CODE',
   'LEGAL_OPERATOR_TYPE', 'LEGAL_DOCUMENT_VERSION', 'LEGAL_EFFECTIVE_DATE',
   'LEGAL_OPERATOR_NAME', 'LEGAL_TAX_ID', 'LEGAL_REGISTRATION_ID',
@@ -14,7 +16,7 @@ export const INSTANCE_FIELDS = [
 
 export type InstanceField = typeof INSTANCE_FIELDS[number];
 export const INSTANCE_SECRET_FIELDS = new Set<InstanceField>([
-  'MAX_BOT_TOKEN', 'MAX_WEBHOOK_SECRET', 'TELEGRAM_CLIENT_SECRET', 'YOOKASSA_SECRET_KEY',
+  'MAX_BOT_TOKEN', 'MAX_WEBHOOK_SECRET', 'TELEGRAM_CLIENT_SECRET', 'TELEGRAM_BOT_TOKEN', 'YOOKASSA_SECRET_KEY',
 ]);
 const PREFIX = 'instance_env_';
 
@@ -43,6 +45,17 @@ export function validateInstanceValue(field: InstanceField, raw: string): string
       break;
     case 'TELEGRAM_CLIENT_SECRET':
       if (value.length < 16 || value.length > 512) throw new Error('Client Secret Telegram слишком короткий или длинный');
+      break;
+    case 'TELEGRAM_BOT_TOKEN':
+      if (!isTelegramBotToken(value)) throw new Error('Укажите токен Telegram-бота из BotFather.');
+      break;
+    case 'TELEGRAM_PUBLISH_CHAT_ID':
+      if (!isTelegramGroupId(value)) throw new Error('Укажите отрицательный числовой ID группы или канала Telegram.');
+      break;
+    case 'TELEGRAM_PUBLISH_THEMES':
+      return parseTelegramThemes(value).join(',');
+    case 'TELEGRAM_PUBLISH_ENABLED':
+      if (value !== 'true' && value !== 'false') throw new Error('Некорректное состояние автопубликации Telegram.');
       break;
     case 'YOOKASSA_VAT_CODE':
       if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 12) throw new Error('Код НДС ЮKassa должен быть от 1 до 12');
@@ -81,6 +94,12 @@ export async function loadInstanceConfig(): Promise<void> {
 
 export async function saveInstanceConfig(field: InstanceField, value: string): Promise<void> {
   const normalized = validateInstanceValue(field, value);
+  if (field === 'TELEGRAM_PUBLISH_ENABLED' && normalized === 'true') {
+    const config = await readTelegramPublishingConfig();
+    if (!isTelegramBotToken(config.token) || !isTelegramGroupId(config.chatId)) {
+      throw new Error('Укажите и сохраните токен бота и ID чата перед включением автопубликации.');
+    }
+  }
   const encrypted = encryptInstanceValue(normalized, masterSecret());
   await prisma.setting.upsert({
     where: { key: PREFIX + field },
@@ -88,6 +107,25 @@ export async function saveInstanceConfig(field: InstanceField, value: string): P
     update: { value: encrypted },
   });
   process.env[field] = normalized;
+}
+
+/** Считывает актуальные настройки независимо от процесса, который их сохранил. */
+export async function readTelegramPublishingConfig() {
+  const rows = await prisma.setting.findMany({
+    where: { key: { in: TELEGRAM_PUBLISH_FIELDS.map(field => PREFIX + field) } },
+    select: { key: true, value: true },
+  });
+  const saved = new Map(rows.map(row => [row.key, row.value]));
+  const read = (field: typeof TELEGRAM_PUBLISH_FIELDS[number]) => {
+    const value = saved.get(PREFIX + field);
+    return (value === undefined ? process.env[field] ?? '' : decryptInstanceValue(value, masterSecret())).trim();
+  };
+  return {
+    enabled: read('TELEGRAM_PUBLISH_ENABLED') === 'true',
+    token: read('TELEGRAM_BOT_TOKEN'),
+    chatId: read('TELEGRAM_PUBLISH_CHAT_ID'),
+    themes: parseTelegramThemes(read('TELEGRAM_PUBLISH_THEMES')),
+  };
 }
 
 export function publicInstanceConfig(): Record<string, { value: string; configured: boolean }> {

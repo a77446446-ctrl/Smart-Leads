@@ -6,5 +6,7 @@ export async function register() {
     } catch (error) {
       console.error('[НАСТРОЙКИ ЭКЗЕМПЛЯРА] Не удалось загрузить настройки:', error instanceof Error ? error.message : 'неизвестная ошибка');
     }
+    const { startTelegramPublisher } = await import('@/services/telegram-publisher');
+    startTelegramPublisher();
   }
 }
