@@ -107,6 +107,7 @@ test('транспорт запрещает посторонний адрес и
 });
 
 test('настоящий HTTP-прокси получает CONNECT и свои реквизиты, но не секрет Telegram', async (context) => {
+  const botToken = '123456789:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   const previous = process.env.TELEGRAM_PROXY_URL;
   const server = createServer();
   const connections = [];
@@ -136,10 +137,15 @@ test('настоящий HTTP-прокси получает CONNECT и свои 
     headers: { Authorization: 'Basic telegram-client-secret' },
     body: new URLSearchParams({ code: 'telegram-code' }),
   }), /через прокси/);
-  assert.ok(connections.length >= 1);
+  await assert.rejects(transport.fetchTelegramBot(botToken, 'getMe', {}, AbortSignal.timeout(1_000)), error => {
+    assert.match(error.message, /через прокси/);
+    return error.requestNotSent === true;
+  });
+  const hosts = new Set(connections.map(connection => connection.target));
+  assert.deepEqual(hosts, new Set(['oauth.telegram.org:443', 'api.telegram.org:443']));
   for (const connection of connections) {
-    assert.equal(connection.target, 'oauth.telegram.org:443');
     assert.equal(connection.headers['proxy-authorization'], 'Basic ' + Buffer.from('test-user:test-password').toString('base64'));
     assert.equal(connection.headers.authorization, undefined);
+    assert.doesNotMatch(JSON.stringify(connection), /123456789|telegram-code|telegram-client-secret/);
   }
 });

@@ -1,20 +1,18 @@
 import 'server-only';
 
+import { fetchTelegramBot, TelegramTransportError, type TelegramBotMethod } from '@/lib/auth/telegram-http';
 import { cleanLeadText } from '@/lib/lead-content';
 import { knownLeadCity } from '@/lib/lead-location';
 import { redactContactInfo, removeNewsContacts } from '@/lib/redact-contact';
 import { isTelegramBotToken, isTelegramGroupId } from '@/lib/telegram-publishing-settings';
 
 const MESSAGE_LIMIT = 4096;
-const BEFORE_SEND_ERRORS = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 
 export class TelegramPublishError extends Error {
   constructor(message: string, readonly retryAfterSeconds: number | null = null) {
     super(message);
   }
 }
-
-type TelegramBotMethod = 'sendMessage' | 'getMe' | 'getChat' | 'getChatMember';
 
 type Publication = {
   id: string;
@@ -55,19 +53,18 @@ export function telegramPublicationMessage(lead: Publication, origin: string) {
 async function callTelegramBot<Result>(
   token: string, method: TelegramBotMethod, body: object, signal = AbortSignal.timeout(8_000),
 ): Promise<Result | undefined> {
-  let response: Response;
+  let response: Awaited<ReturnType<typeof fetchTelegramBot>>;
   try {
-    response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      signal, redirect: 'error', cache: 'no-store',
-    });
+    response = await fetchTelegramBot(token, method, body, signal);
   } catch (error) {
-    if (method !== 'sendMessage') throw new TelegramPublishError('Сервер Smart Leads не получил ответ от Telegram Bot API. Проверьте доступ сервера к api.telegram.org.');
-    const cause = error instanceof Error ? error.cause as { code?: string } | undefined : undefined;
-    if (cause?.code && BEFORE_SEND_ERRORS.has(cause.code)) {
-      throw new TelegramPublishError('Не удалось подключиться к Telegram. Попробуем снова.', 60);
+    if (error instanceof TelegramTransportError) {
+      if (method !== 'sendMessage' || error.requestNotSent) {
+        throw new TelegramPublishError(error.message, error.requestNotSent ? 60 : null);
+      }
+      // После сетевого сбоя Telegram мог принять сообщение. Не повторяем отправку вслепую.
+      throw new TelegramPublishError(`${error.message} Telegram не подтвердил отправку. Проверьте сообщения в чате.`);
     }
-    // После сетевого сбоя Telegram мог принять сообщение. Не повторяем отправку вслепую.
+    if (method !== 'sendMessage') throw new TelegramPublishError('Сервер Smart Leads не получил ответ от Telegram Bot API.');
     throw new TelegramPublishError('Telegram не подтвердил отправку. Проверьте сообщения в чате.');
   }
   const data = await response.json().catch(() => null) as {

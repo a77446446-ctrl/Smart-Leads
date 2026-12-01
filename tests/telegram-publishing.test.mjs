@@ -7,13 +7,17 @@ import * as leadLocation from '../src/lib/lead-location.ts';
 import * as contacts from '../src/lib/redact-contact.ts';
 
 const settings = loadTs('src/lib/telegram-publishing-settings.ts', { '@/lib/application-theme': themes });
-const { checkTelegramPublicationAccess, sendTelegramPublication, telegramPublicationMessage, TelegramPublishError } = loadTs('src/lib/telegram-bot-publishing.ts', {
+const loadPublishing = telegramHttp => loadTs('src/lib/telegram-bot-publishing.ts', {
   'server-only': {},
+  '@/lib/auth/telegram-http': telegramHttp,
   '@/lib/lead-content': leadContent,
   '@/lib/lead-location': leadLocation,
   '@/lib/redact-contact': contacts,
   '@/lib/telegram-publishing-settings': settings,
 });
+const { checkTelegramPublicationAccess, sendTelegramPublication, telegramPublicationMessage, TelegramPublishError } = loadPublishing(
+  loadTs('src/lib/auth/telegram-http.ts', { 'server-only': {} }),
+);
 
 const token = '123456789:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const chatId = '-1001234567890';
@@ -93,6 +97,60 @@ test('проверка Telegram читает права бота в канале
 
   fetchMock.mock.mockImplementation(async () => Response.json({ ok: false, description: token }, { status: 401 }));
   await assert.rejects(checkTelegramPublicationAccess(token, chatId), error => /BotFather/.test(error.message) && !error.message.includes(token));
+});
+
+test('проверка и отправка используют прокси Telegram, а повтор разрешён только после определённого отказа подключения', async context => {
+  const previous = process.env.TELEGRAM_PROXY_URL;
+  process.env.TELEGRAM_PROXY_URL = 'http://user:proxy-secret@proxy.example:8080';
+  context.after(() => {
+    if (previous === undefined) delete process.env.TELEGRAM_PROXY_URL;
+    else process.env.TELEGRAM_PROXY_URL = previous;
+  });
+  const direct = context.mock.method(globalThis, 'fetch', async () => { throw new Error('Включён прокси Telegram'); });
+  const calls = [];
+  const results = {
+    getMe: { id: 123, username: 'smart_leads_bot' },
+    getChat: { title: 'Новости 24', type: 'channel' },
+    getChatMember: { status: 'administrator', can_post_messages: true },
+    sendMessage: { message_id: 1 },
+  };
+  let failure;
+  const telegramHttp = loadTs('src/lib/auth/telegram-http.ts', {
+    'server-only': {},
+    undici: {
+      ProxyAgent: class {
+        constructor(options) { this.options = options; }
+      },
+      fetch: async (url, options) => {
+        calls.push({ url, options });
+        if (failure) throw new TypeError('Запрос завершился ошибкой', { cause: failure });
+        const method = new URL(url).pathname.split('/').at(-1);
+        return Response.json({ ok: true, result: results[method] });
+      },
+    },
+  });
+  const publishing = loadPublishing(telegramHttp);
+
+  assert.equal((await publishing.checkTelegramPublicationAccess(token, chatId)).chatTitle, 'Новости 24');
+  await publishing.sendTelegramPublication(token, chatId, 'Текст лида');
+  assert.deepEqual(calls.map(call => call.url), Object.keys(results).map(method => `https://api.telegram.org/bot${token}/${method}`));
+  const dispatcher = calls[0].options.dispatcher;
+  assert.equal(dispatcher.options.uri, 'http://proxy.example:8080');
+  assert.equal(dispatcher.options.token, 'Basic ' + Buffer.from('user:proxy-secret').toString('base64'));
+  assert.ok(calls.every(call => call.options.dispatcher === dispatcher && call.options.redirect === 'error'));
+  assert.equal(JSON.parse(calls.at(-1).options.body).chat_id, chatId);
+
+  failure = Object.assign(new Error('Proxy response (407) !== 200 when HTTP Tunneling'), { code: 'UND_ERR_ABORTED' });
+  await assert.rejects(publishing.sendTelegramPublication(token, chatId, 'Текст лида'), error => {
+    assert.match(error.message, /через прокси/);
+    return error.retryAfterSeconds === 60;
+  });
+  failure = Object.assign(new Error(`Разрыв соединения с ${token} и proxy-secret`), { code: 'UND_ERR_SOCKET' });
+  await assert.rejects(publishing.sendTelegramPublication(token, chatId, 'Текст лида'), error => {
+    assert.doesNotMatch(error.message, /proxy-secret|123456789/);
+    return error.retryAfterSeconds === null;
+  });
+  assert.equal(direct.mock.callCount(), 0);
 });
 
 test('ручные проверка и пробная отправка работают при выключенной автопубликации', async () => {

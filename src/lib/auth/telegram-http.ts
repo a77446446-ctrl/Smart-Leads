@@ -5,11 +5,21 @@ const ALLOWED_URLS = new Set([
   'https://oauth.telegram.org/token',
   'https://oauth.telegram.org/.well-known/jwks.json',
 ]);
+const BOT_METHODS = ['sendMessage', 'getMe', 'getChat', 'getChatMember'] as const;
+const BEFORE_SEND_ERRORS = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+
+export type TelegramBotMethod = typeof BOT_METHODS[number];
+
+export class TelegramTransportError extends Error {
+  constructor(message: string, readonly requestNotSent: boolean) {
+    super(message);
+  }
+}
 
 interface TelegramRequestOptions {
   method?: 'GET' | 'POST';
   headers?: Record<string, string>;
-  body?: URLSearchParams;
+  body?: URLSearchParams | string;
   signal?: AbortSignal;
   cache?: 'no-store';
 }
@@ -36,7 +46,7 @@ function getTelegramProxy(): ProxyAgent | undefined {
       });
     } catch {
       // Адрес прокси может содержать пароль; исходную ошибку не выводим.
-      throw new Error('TELEGRAM_PROXY_URL должен содержать корректный адрес HTTP/HTTPS-прокси');
+      throw new TelegramTransportError('TELEGRAM_PROXY_URL должен содержать корректный адрес HTTP/HTTPS-прокси', true);
     }
   }
 
@@ -46,11 +56,7 @@ function getTelegramProxy(): ProxyAgent | undefined {
   return agent;
 }
 
-export async function fetchTelegram(
-  url: string,
-  options: TelegramRequestOptions = {},
-): Promise<Pick<Response, 'ok' | 'status' | 'json'>> {
-  if (!ALLOWED_URLS.has(url)) throw new Error('Недопустимый адрес запроса Telegram');
+async function requestTelegram(url: string, options: TelegramRequestOptions): Promise<Pick<Response, 'ok' | 'status' | 'json'>> {
   const agent = getTelegramProxy();
   const request = {
     ...options,
@@ -62,9 +68,34 @@ export async function fetchTelegram(
     return agent
       ? await proxyFetch(url, { ...request, dispatcher: agent })
       : await fetch(url, request);
-  } catch {
-    throw new Error(agent
-      ? 'Не удалось соединиться с Telegram через прокси. Проверьте доступность и авторизацию прокси.'
-      : 'Не удалось соединиться с Telegram напрямую. Проверьте сеть или настройте TELEGRAM_PROXY_URL.');
+  } catch (error) {
+    type NetworkError = Error & { code?: string };
+    let cause = error as NetworkError | undefined;
+    // Undici может обернуть отказ CONNECT в DOMException и TypeError.
+    for (let depth = 0; depth < 3 && cause instanceof Error && typeof cause.code !== 'string'; depth++) {
+      cause = cause.cause as NetworkError | undefined;
+    }
+    // Если CONNECT отклонён, запрос к Telegram через туннель ещё не ушёл.
+    const refusedTunnel = Boolean(agent && cause?.code === 'UND_ERR_ABORTED'
+      && /^Proxy response \(\d{3}\) !== 200 when HTTP Tunneling$/.test(cause.message ?? ''));
+    const requestNotSent = refusedTunnel || (cause?.code !== undefined && BEFORE_SEND_ERRORS.has(cause.code));
+    const message = agent
+      ? 'Не удалось соединиться с Telegram через прокси. Проверьте доступность, авторизацию и разрешение CONNECT к Telegram.'
+      : 'Не удалось соединиться с Telegram напрямую. Проверьте сеть или настройте TELEGRAM_PROXY_URL.';
+    throw new TelegramTransportError(message, requestNotSent);
   }
+}
+
+export async function fetchTelegram(url: string, options: TelegramRequestOptions = {}) {
+  if (!ALLOWED_URLS.has(url)) throw new Error('Недопустимый адрес запроса Telegram');
+  return requestTelegram(url, options);
+}
+
+export async function fetchTelegramBot(token: string, method: TelegramBotMethod, body: object, signal: AbortSignal) {
+  if (!BOT_METHODS.includes(method)) throw new TelegramTransportError('Недопустимый метод Telegram Bot API.', true);
+  const botToken = encodeURIComponent(token).replace('%3A', ':');
+  return requestTelegram(`https://api.telegram.org/bot${botToken}/${method}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    signal, cache: 'no-store',
+  });
 }
