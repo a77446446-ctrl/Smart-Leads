@@ -136,6 +136,8 @@ test('шапка ленты и подвал показывают Smart Leads п�
   assert.match(neutralHtml, /\/brand-mark\.svg/);
   assert.match(neutralHtml, /\/brand-wordmark-light\.svg/);
   assert.match(neutralHtml, /alt="Smart Leads"/);
+  assert.match(neutralHtml, />Работа<.*>Заказы<.*>Новости</);
+  assert.equal((neutralHtml.match(/aria-hidden="true"[^>]*rounded-full bg-\[#8AB800\]/g) || []).length, 2);
   const neutralFooter = renderToStaticMarkup(React.createElement(LegalFooter));
   assert.match(neutralFooter, />© \d{4} Smart Leads</);
 
@@ -144,6 +146,7 @@ test('шапка ленты и подвал показывают Smart Leads п�
   assert.match(customHtml, /\/api\/uploads\/img_logo/);
   assert.doesNotMatch(customHtml, /text-black\/35/);
   assert.match(customHtml, />Чат работы</);
+  assert.doesNotMatch(customHtml, /brand-wordmark|>Заказы</);
   const adminHtml = renderToStaticMarkup(React.createElement(Logo, { variant: 'admin' }));
   assert.match(adminHtml, /\/brand-wordmark-dark\.svg/);
   assert.match(adminHtml, /alt="Smart Leads"/);
