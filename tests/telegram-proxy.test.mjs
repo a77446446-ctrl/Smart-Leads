@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import test from 'node:test';
+import { FormData } from 'undici';
 import { loadTs } from './helpers/load-ts.mjs';
 
 const TOKEN = 'https://oauth.telegram.org/token';
@@ -23,6 +24,7 @@ function setup(context) {
   const transport = loadTs('src/lib/auth/telegram-http.ts', {
     'server-only': {},
     undici: {
+      FormData,
       ProxyAgent,
       fetch: async (url, options) => {
         calls.push({ url, options });

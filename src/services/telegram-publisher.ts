@@ -1,14 +1,20 @@
 import 'server-only';
 
+import { constants } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import type { Prisma } from '@prisma/client';
 import { getAppOrigin } from '@/lib/app-origin';
+import { hasValidImageSignature, MAX_IMAGE_BYTES } from '@/lib/image-upload';
 import { readTelegramPublishingConfig } from '@/lib/instance-config';
+import { MAX_LEAD_PHOTOS, mediaPath } from '@/lib/lead-media';
 import { prisma } from '@/lib/prisma';
 import { sendTelegramPublication, telegramPublicationMessage, TelegramPublishError } from '@/lib/telegram-bot-publishing';
 import { isTelegramBotToken, isTelegramGroupId } from '@/lib/telegram-publishing-settings';
 
 const INTERVAL_MS = 4_000;
 const CLAIM_MS = 30_000;
+const PHOTO_GRACE_MS = 15_000;
+const readyPhoto = { ready: true, mimeType: { startsWith: 'image/' } } satisfies Prisma.LeadMediaWhereInput;
 
 async function claimPublication(chatId: string, themes: string[]) {
   return prisma.$transaction(async tx => {
@@ -20,9 +26,16 @@ async function claimPublication(chatId: string, themes: string[]) {
     const where: Prisma.LeadWhereInput = {
       status: 'NEW', deletedAt: null, duplicateOfId: null,
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-      ...(themes.length ? { AND: [{ OR: [
-        { publicationTheme: { in: themes } }, { publicationTheme: null, category: { is: { theme: { in: themes } } } },
-      ] }] } : {}),
+      AND: [
+        ...(themes.length ? [{ OR: [
+          { publicationTheme: { in: themes } }, { publicationTheme: null, category: { is: { theme: { in: themes } } } },
+        ] }] : []),
+        // Парсер прикрепляет фото после записи лида. Даём ему время закончить сохранение.
+        { OR: [
+          { accessMode: { not: 'PUBLIC' } }, { category: { is: { capturePhotos: false } } },
+          { createdAt: { lte: new Date(now.getTime() - PHOTO_GRACE_MS) } }, { media: { some: readyPhoto } },
+        ] },
+      ],
     };
 
     await tx.telegramDelivery.updateMany({
@@ -45,6 +58,7 @@ async function claimPublication(chatId: string, themes: string[]) {
       select: {
         id: true, title: true, rawText: true, city: true, accessMode: true, publicationTheme: true,
         category: { select: { name: true, theme: true } },
+        media: { where: readyPhoto, orderBy: { position: 'asc' }, take: MAX_LEAD_PHOTOS, select: { id: true, mimeType: true, bytes: true } },
       },
     });
     if (!lead) return null;
@@ -59,6 +73,30 @@ async function claimPublication(chatId: string, themes: string[]) {
   });
 }
 
+async function readPublicationPhoto(lead: { accessMode: string; media: { id: string; mimeType: string; bytes: number }[] }) {
+  if (lead.accessMode !== 'PUBLIC') return;
+
+  for (const media of lead.media) {
+    if (media.bytes <= 0 || media.bytes > MAX_IMAGE_BYTES) continue;
+    try {
+      const path = mediaPath(media.id);
+      if (!(await lstat(path)).isFile()) continue;
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const stat = await file.stat();
+        if (!stat.isFile() || stat.size !== media.bytes) continue;
+        const bytes = await file.readFile();
+        if (bytes.length !== media.bytes || !hasValidImageSignature(bytes, media.mimeType)) continue;
+        return new Blob([new Uint8Array(bytes)], { type: media.mimeType });
+      } finally {
+        await file.close();
+      }
+    } catch {
+      // Файл мог исчезнуть во время очистки. Пробуем следующее готовое фото.
+    }
+  }
+}
+
 export async function publishNextTelegramLead() {
   const config = await readTelegramPublishingConfig();
   if (!config.enabled || !isTelegramBotToken(config.token) || !isTelegramGroupId(config.chatId)) return;
@@ -67,9 +105,10 @@ export async function publishNextTelegramLead() {
   if (!claim) return;
 
   const message = telegramPublicationMessage(claim.lead, origin);
+  const photo = await readPublicationPhoto(claim.lead);
   let failure: TelegramPublishError | null = null;
   try {
-    await sendTelegramPublication(config.token, config.chatId, message.text, message.button);
+    await sendTelegramPublication(config.token, config.chatId, message, photo);
   } catch (error) {
     failure = error instanceof TelegramPublishError ? error : new TelegramPublishError('Не удалось подтвердить отправку.');
   }

@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { FormData, ProxyAgent, Request as UndiciRequest } from 'undici';
 import { loadTs } from './helpers/load-ts.mjs';
 import * as themes from '../src/lib/application-theme.ts';
 import * as leadContent from '../src/lib/lead-content.ts';
 import * as leadLocation from '../src/lib/lead-location.ts';
 import * as contacts from '../src/lib/redact-contact.ts';
+import * as leadMedia from '../src/lib/lead-media.ts';
+import * as imageUpload from '../src/lib/image-upload.ts';
 
 const settings = loadTs('src/lib/telegram-publishing-settings.ts', { '@/lib/application-theme': themes });
 const loadPublishing = telegramHttp => loadTs('src/lib/telegram-bot-publishing.ts', {
@@ -16,7 +22,10 @@ const loadPublishing = telegramHttp => loadTs('src/lib/telegram-bot-publishing.t
   '@/lib/telegram-publishing-settings': settings,
 });
 const { checkTelegramPublicationAccess, sendTelegramPublication, telegramPublicationMessage, TelegramPublishError } = loadPublishing(
-  loadTs('src/lib/auth/telegram-http.ts', { 'server-only': {} }),
+  loadTs('src/lib/auth/telegram-http.ts', {
+    'server-only': {},
+    undici: { FormData, ProxyAgent, fetch: (...args) => globalThis.fetch(...args) },
+  }),
 );
 
 const token = '123456789:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -46,10 +55,14 @@ test('Telegram скрывает закрытый контакт, огранич�
   assert.ok(message.text.length <= 4096);
   assert.equal(message.button.url, `${origin}/dashboard?lead=public-id`);
 
-  const news = telegramPublicationMessage({ ...lead, title: 'Открылась выставка', rawText: 'Открылась выставка\nПублика принимает участие.', accessMode: 'PUBLIC', publicationTheme: 'news' }, origin);
+  const news = telegramPublicationMessage({ ...lead, title: '🎨 Открылась выставка', rawText: '🎨 Открылась выставка:\nПублика принимает участие.', accessMode: 'PUBLIC', publicationTheme: 'news' }, origin);
   assert.equal(news.button.text, 'Открыть новость');
   assert.equal(news.text.match(/Открылась выставка/g)?.length, 1);
   assert.match(news.text, /Публика принимает участие/);
+  assert.deepEqual(news.entities, [{ type: 'bold', offset: 0, length: '🎨 Открылась выставка'.length }]);
+  assert.ok(message.caption.length <= 1024);
+  assert.match(message.caption, /Полный текст доступен в Smart Leads/);
+  assert.doesNotMatch(message.caption, /79991234567|@contact_me/);
 });
 
 test('Telegram отправляет сообщение в указанный чат и различает лимит и неоднозначную ошибку', async context => {
@@ -99,6 +112,100 @@ test('проверка Telegram читает права бота в канале
   await assert.rejects(checkTelegramPublicationAccess(token, chatId), error => /BotFather/.test(error.message) && !error.message.includes(token));
 });
 
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGioAAAAASUVORK5CYII=', 'base64');
+
+test('фото загружается в одном посте с подписью и кнопкой, а отказ файла допускает отправку текста', async context => {
+  const message = telegramPublicationMessage({
+    id: 'public-id', title: 'Открылась выставка', rawText: 'Короткая новость.', city: '',
+    accessMode: 'PUBLIC', publicationTheme: 'news', category: { name: 'Культура', theme: 'news' },
+  }, origin);
+  const photo = new Blob([PNG], { type: 'image/png' });
+  const success = () => Response.json({ ok: true, result: { message_id: 1 } });
+  const fetchMock = context.mock.method(globalThis, 'fetch', async () => success());
+
+  await sendTelegramPublication(token, chatId, message, photo);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  const [url, options] = fetchMock.mock.calls[0].arguments;
+  assert.match(url, /\/sendPhoto$/);
+  const multipart = new UndiciRequest(url, options);
+  assert.match(multipart.headers.get('content-type'), /^multipart\/form-data; boundary=/);
+  const form = await multipart.formData();
+  assert.equal(form.get('chat_id'), chatId);
+  assert.equal(form.get('photo').name, 'photo.png');
+  assert.deepEqual(Buffer.from(await form.get('photo').arrayBuffer()), PNG);
+  assert.equal(form.get('caption'), message.caption);
+  assert.deepEqual(JSON.parse(form.get('caption_entities')), message.entities);
+  assert.deepEqual(JSON.parse(form.get('reply_markup')).inline_keyboard, [[message.button]]);
+
+  fetchMock.mock.mockImplementation(async url => url.endsWith('/sendPhoto')
+    ? Response.json({ ok: false, description: 'Bad Request: IMAGE_PROCESS_FAILED' }, { status: 400 })
+    : success());
+  await sendTelegramPublication(token, chatId, message, photo);
+  const [fallbackUrl, fallbackOptions] = fetchMock.mock.calls.at(-1).arguments;
+  assert.match(fallbackUrl, /\/sendMessage$/);
+  assert.equal(JSON.parse(fallbackOptions.body).text, message.text);
+  assert.equal(fetchMock.mock.callCount(), 3);
+
+  fetchMock.mock.mockImplementation(async () => { throw new Error('Сетевой сбой'); });
+  await assert.rejects(sendTelegramPublication(token, chatId, message, photo), error => error.retryAfterSeconds === null);
+  assert.equal(fetchMock.mock.callCount(), 4);
+});
+
+test('фоновая доставка берёт первую читаемую фотографию публичной новости и скрывает фото закрытого лида', async context => {
+  const directory = await mkdtemp(join(tmpdir(), 'smart-leads-telegram-'));
+  const previous = process.env.LEAD_MEDIA_DIR;
+  process.env.LEAD_MEDIA_DIR = directory;
+  context.after(async () => {
+    if (previous === undefined) delete process.env.LEAD_MEDIA_DIR;
+    else process.env.LEAD_MEDIA_DIR = previous;
+    await rm(directory, { recursive: true, force: true });
+  });
+  const photoId = 'c2f58188-b3b2-4975-8c81-7c00000df55b';
+  await mkdir(join(directory, 'files'));
+  await writeFile(leadMedia.mediaPath(photoId), PNG);
+
+  const lead = {
+    id: 'public-id', title: 'Открылась выставка', rawText: 'Публика принимает участие.', city: '',
+    accessMode: 'PUBLIC', publicationTheme: 'news', category: { name: 'Культура', theme: 'news' },
+    media: [
+      { id: 'c2f58188-b3b2-4975-8c81-7c00000df55a', mimeType: 'image/png', bytes: PNG.length },
+      { id: photoId, mimeType: 'image/png', bytes: PNG.length },
+    ],
+  };
+  const selected = [];
+  const updates = [];
+  const { publishNextTelegramLead } = loadTs('src/services/telegram-publisher.ts', {
+    'server-only': {},
+    '@/lib/app-origin': { getAppOrigin: () => origin },
+    '@/lib/image-upload': imageUpload,
+    '@/lib/instance-config': { readTelegramPublishingConfig: async () => ({ token, chatId, enabled: true, themes: ['news'] }) },
+    '@/lib/lead-media': leadMedia,
+    '@/lib/telegram-publishing-settings': settings,
+    '@/lib/telegram-bot-publishing': { sendTelegramPublication, telegramPublicationMessage, TelegramPublishError },
+    '@/lib/prisma': { prisma: {
+      $transaction: operation => operation({
+        $queryRaw: async () => [{ acquired: true }],
+        telegramDelivery: { updateMany: async () => {}, findFirst: async () => null, upsert: async () => {} },
+        lead: { findFirst: async query => { selected.push(query); return lead; } },
+      }),
+      telegramDelivery: { updateMany: async query => { updates.push(query.data.status); } },
+    } },
+  });
+  const fetchMock = context.mock.method(globalThis, 'fetch', async () => Response.json({ ok: true, result: { message_id: 1 } }));
+  await publishNextTelegramLead();
+  lead.accessMode = 'CONTACT';
+  await publishNextTelegramLead();
+
+  const [publicCall, closedCall] = fetchMock.mock.calls.map(call => call.arguments);
+  assert.match(publicCall[0], /\/sendPhoto$/);
+  assert.deepEqual(Buffer.from(await publicCall[1].body.get('photo').arrayBuffer()), PNG);
+  assert.match(closedCall[0], /\/sendMessage$/);
+  assert.match(JSON.parse(closedCall[1].body).text, /Контакт доступен в Smart Leads/);
+  assert.equal(selected[0].select.media.where.ready, true);
+  assert.equal(selected[0].select.media.orderBy.position, 'asc');
+  assert.deepEqual(updates, ['SENT', 'SENT']);
+});
+
 test('проверка и отправка используют прокси Telegram, а повтор разрешён только после определённого отказа подключения', async context => {
   const previous = process.env.TELEGRAM_PROXY_URL;
   process.env.TELEGRAM_PROXY_URL = 'http://user:proxy-secret@proxy.example:8080';
@@ -113,11 +220,13 @@ test('проверка и отправка используют прокси Tel
     getChat: { title: 'Новости 24', type: 'channel' },
     getChatMember: { status: 'administrator', can_post_messages: true },
     sendMessage: { message_id: 1 },
+    sendPhoto: { message_id: 2 },
   };
   let failure;
   const telegramHttp = loadTs('src/lib/auth/telegram-http.ts', {
     'server-only': {},
     undici: {
+      FormData,
       ProxyAgent: class {
         constructor(options) { this.options = options; }
       },
@@ -133,12 +242,18 @@ test('проверка и отправка используют прокси Tel
 
   assert.equal((await publishing.checkTelegramPublicationAccess(token, chatId)).chatTitle, 'Новости 24');
   await publishing.sendTelegramPublication(token, chatId, 'Текст лида');
+  const message = publishing.telegramPublicationMessage({
+    id: 'public-id', title: 'Открылась выставка', rawText: 'Короткая новость.', city: '',
+    accessMode: 'PUBLIC', publicationTheme: 'news', category: { name: 'Культура', theme: 'news' },
+  }, origin);
+  await publishing.sendTelegramPublication(token, chatId, message, new Blob([PNG], { type: 'image/png' }));
   assert.deepEqual(calls.map(call => call.url), Object.keys(results).map(method => `https://api.telegram.org/bot${token}/${method}`));
   const dispatcher = calls[0].options.dispatcher;
   assert.equal(dispatcher.options.uri, 'http://proxy.example:8080');
   assert.equal(dispatcher.options.token, 'Basic ' + Buffer.from('user:proxy-secret').toString('base64'));
   assert.ok(calls.every(call => call.options.dispatcher === dispatcher && call.options.redirect === 'error'));
-  assert.equal(JSON.parse(calls.at(-1).options.body).chat_id, chatId);
+  assert.equal(JSON.parse(calls.at(-2).options.body).chat_id, chatId);
+  assert.equal(calls.at(-1).options.body.get('chat_id'), chatId);
 
   failure = Object.assign(new Error('Proxy response (407) !== 200 when HTTP Tunneling'), { code: 'UND_ERR_ABORTED' });
   await assert.rejects(publishing.sendTelegramPublication(token, chatId, 'Текст лида'), error => {
