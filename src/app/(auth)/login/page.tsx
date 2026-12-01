@@ -104,8 +104,8 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen bg-white flex flex-col items-center justify-between p-4 sm:p-6 overflow-hidden relative font-sans">
-      <div className="pt-2 flex items-center justify-center w-full">
-        <Logo className="max-w-sm" />
+      <div className="pt-2 flex items-center w-full">
+        <Logo className="max-w-full" />
       </div>
 
       {brand.heroImageUrl ? (

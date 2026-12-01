@@ -133,8 +133,8 @@ test('шапка ленты и подвал показывают Smart Leads п�
 
 
   const neutralHtml = renderToStaticMarkup(React.createElement(Logo));
-  assert.match(neutralHtml, /\/brand-mark\.png/);
-  assert.match(neutralHtml, /\/brand-wordmark\.png/);
+  assert.match(neutralHtml, /\/brand-mark\.svg/);
+  assert.match(neutralHtml, /\/brand-wordmark-light\.svg/);
   assert.match(neutralHtml, /alt="Smart Leads"/);
   const neutralFooter = renderToStaticMarkup(React.createElement(LegalFooter));
   assert.match(neutralFooter, />© \d{4} Smart Leads</);
@@ -144,6 +144,19 @@ test('шапка ленты и подвал показывают Smart Leads п�
   assert.match(customHtml, /\/api\/uploads\/img_logo/);
   assert.doesNotMatch(customHtml, /text-black\/35/);
   assert.match(customHtml, />Чат работы</);
+  const adminHtml = renderToStaticMarkup(React.createElement(Logo, { variant: 'admin' }));
+  assert.match(adminHtml, /\/brand-wordmark-dark\.svg/);
+  assert.match(adminHtml, /alt="Smart Leads"/);
+  assert.doesNotMatch(adminHtml, /img_logo|Чат работы/);
+  activeBrand = { ...activeBrand, logoUrl: '' };
+  const nameOnlyHtml = renderToStaticMarkup(React.createElement(Logo));
+  assert.match(nameOnlyHtml, /\/brand-mark\.svg/);
+  assert.match(nameOnlyHtml, />Чат работы</);
+  activeBrand = { ...DEFAULT_BRANDING, logoUrl: '/api/uploads/img_logo' };
+  const logoOnlyHtml = renderToStaticMarkup(React.createElement(Logo));
+  assert.match(logoOnlyHtml, /\/api\/uploads\/img_logo/);
+  assert.match(logoOnlyHtml, /\/brand-wordmark-light\.svg/);
+  activeBrand = { ...DEFAULT_BRANDING, name: 'Чат работы' };
   const customFooter = renderToStaticMarkup(React.createElement(LegalFooter));
   assert.match(customFooter, />© \d{4} Чат работы</);
 });

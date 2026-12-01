@@ -123,9 +123,14 @@ test('новость читается без доступа к контакту,
   const html = renderToStaticMarkup(React.createElement(LeadCard, { lead: news, onBuy() {} }));
   assert.match(html, /Открыть новость/);
   assert.doesNotMatch(html, /tel:|забрать контакт|контакт скрыт|бесплатно/iu);
+  const savable = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...news, isNewsSaved: false } }));
+  assert.match(savable, /aria-label="Сохранить новость" aria-pressed="false"/);
+  const saved = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...news, isNewsSaved: true }, onNewsRemoved() {} }));
+  assert.match(saved, /aria-label="Убрать из сохранённых"/);
   const old = renderToStaticMarkup(React.createElement(LeadCard, { lead, onBuy() {} }));
   assert.doesNotMatch(old, /tel:\+79991234567/);
   assert.match(old, /Забрать контакт/);
+  assert.doesNotMatch(old, /Сохранить новость/);
 });
 
 test('местоположение показывает город, а без города — метро или адрес в тексте', () => {

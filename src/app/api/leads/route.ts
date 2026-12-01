@@ -108,6 +108,12 @@ export async function GET(request: Request) {
           || hasActionableLeadContact([lead.title, lead.rawText, lead.phone || ''].join('\n')))
         ).slice(0, take);
 
+    const newsIds = owned ? [] : visibleLeads.filter(lead => lead.accessMode === 'PUBLIC' && lead.publicationTheme === 'news').map(lead => lead.id);
+    const savedNews = newsIds.length ? await withRetry(() => prisma.savedNews.findMany({
+      where: { userId: user.id, leadId: { in: newsIds } }, select: { leadId: true },
+    })) : [];
+    const savedNewsIds = new Set(savedNews.map(row => row.leadId));
+
     return NextResponse.json(visibleLeads.map((lead) => {
       const isPublic = lead.accessMode === 'PUBLIC';
       const presentation = presentLeadEngagement(lead.rawText, lead.sourceEngagement);
@@ -133,6 +139,7 @@ export async function GET(request: Request) {
         sourceChat: null,
         isPurchased: false,
         media: isPublic ? lead.media : [],
+        ...(isNews ? { isNewsSaved: savedNewsIds.has(lead.id) } : {}),
       };
     }), { headers: { 'Cache-Control': 'private, no-store', ...(theme ? { 'X-Application-Theme': theme } : {}) } });
   } catch (error) {

@@ -5,6 +5,7 @@ import * as contacts from '../src/lib/redact-contact.ts';
 import * as titles from '../src/lib/lead-title.ts';
 import * as content from '../src/lib/lead-content.ts';
 import * as engagement from '../src/lib/lead-engagement.ts';
+import { readBoundedJson } from '../src/lib/bounded-json.ts';
 
 class AuthenticationError extends Error {}
 const next = { NextResponse: { json: (body, init) => Response.json(body, init) } };
@@ -49,6 +50,10 @@ test('лента новостей читает только публичную �
     '@/lib/auth/current-user': { AuthenticationError, requireCurrentUser: async () => ({ id: 'reader' }) },
     '@/lib/prisma': { prisma: {
       setting: { findUnique: async () => ({ value: 'news' }) },
+      savedNews: { findMany: async ({ where }) => {
+        assert.deepEqual(where, { userId: 'reader', leadId: { in: ['news-post'] } });
+        return [{ leadId: 'news-post' }];
+      } },
       lead: { findMany: async ({ where }) => {
         assert.equal(where.accessMode, 'PUBLIC');
         assert.equal(where.publicationTheme, 'news');
@@ -65,6 +70,7 @@ test('лента новостей читает только публичную �
   assert.equal(rows[0].rawText, 'В городе открылась новая выставка');
   assert.equal(rows[0].title, rows[0].rawText);
   assert.equal(rows[0].phone, null);
+  assert.equal(rows[0].isNewsSaved, true);
   assert.deepEqual(rows[0].media, news.media);
   assert.deepEqual(rows[0].sourceEngagement, { ...news.sourceEngagement, body: '' });
 });
@@ -90,7 +96,7 @@ test('отключение реакций у рубрики скрывает с�
   const route = loadTs('src/app/api/leads/route.ts', {
     'next/server': next,
     '@/lib/auth/current-user': { AuthenticationError, requireCurrentUser: async () => ({ id: 'reader' }) },
-    '@/lib/prisma': { prisma: { setting: { findUnique: async () => ({ value: 'news' }) }, lead: { findMany: async () => [news] } } },
+    '@/lib/prisma': { prisma: { setting: { findUnique: async () => ({ value: 'news' }) }, lead: { findMany: async () => [news] }, savedNews: { findMany: async () => [] } } },
     '@/lib/lead-engagement': engagement,
     '@/lib/application-theme': themeSettings,
     '@/lib/publication-policy': publicationPolicy,
@@ -104,6 +110,70 @@ test('отключение реакций у рубрики скрывает с�
   assert.deepEqual(rows[0].sourceEngagement.reactions, []);
   assert.equal(rows[0].sourceEngagement.views, '56,7K');
   assert.equal(rows[0].sourceEngagement.time, '13:58');
+  assert.equal(rows[0].isNewsSaved, false);
+});
+
+test('личные закладки сохраняют очищенную новость после истечения срока и скрывают её после удаления администратором', async () => {
+  const records = new Map();
+  const leadId = 'c0d8c51c-739c-4004-a179-9834a0f75bfc';
+  const url = 'https://app.example/api/saved-news';
+  const publishedAt = new Date('2026-11-30T12:00:00Z');
+  const photo = { id: 'photo', mimeType: 'image/png' };
+  let userId = 'first';
+  let active = true;
+  let moderated = false;
+  const route = loadTs('src/app/api/saved-news/route.ts', {
+    'next/server': next,
+    '@/lib/auth/current-user': { AuthenticationError, requireCurrentUser: async () => ({ id: userId }) },
+    '@/lib/bounded-json': { readBoundedJson }, '@/lib/lead-engagement': engagement,
+    '@/lib/redact-contact': contacts, '@/lib/lead-title': titles,
+    '@/lib/same-app-origin': { isSameAppOrigin: request => request.headers.get('origin') === 'https://app.example' },
+    '@/lib/prisma': { prisma: {
+      lead: {
+        findFirst: async ({ where }) => {
+          assert.equal(where.id, leadId);
+          assert.equal(where.accessMode, 'PUBLIC');
+          assert.equal(where.publicationTheme, 'news');
+          assert.equal(where.deletedAt, null);
+          return active ? { rawText: 'В городе открылась выставка\nТелефон +7 999 123-45-67', city: 'Москва', publishedAt, category: { name: 'Город' } } : null;
+        },
+        findMany: async () => active ? [{ id: leadId, accessMode: 'PUBLIC', publicationTheme: 'news', deletedAt: null, expiresAt: null, media: [photo] }] : [],
+      },
+      leadDeletion: { findMany: async () => moderated ? [{ id: leadId }] : [] },
+      savedNews: {
+        createMany: async ({ data, skipDuplicates }) => {
+          assert.equal(skipDuplicates, true);
+          const key = `${data.userId}_${data.leadId}`;
+          if (!records.has(key)) records.set(key, { ...data, savedAt: publishedAt });
+        },
+        findMany: async ({ where }) => [...records.values()].filter(row => row.userId === where.userId),
+        deleteMany: async ({ where }) => records.delete(`${where.userId}_${where.leadId}`),
+      },
+    } },
+  });
+  const change = (saved, origin = 'https://app.example') => route.PUT(new Request(url, {
+    method: 'PUT', headers: { Origin: origin }, body: JSON.stringify({ leadId, saved }),
+  }));
+  const list = async () => (await (await route.GET(new Request(url))).json()).items;
+  assert.equal((await change(true, 'https://other.example')).status, 403);
+  assert.deepEqual(await (await change(true)).json(), { saved: true });
+  assert.equal((await change(true)).status, 200);
+  assert.equal(records.size, 1);
+  assert.deepEqual((await list())[0].media, [photo]);
+  userId = 'second';
+  assert.deepEqual(await list(), []);
+  await change(false);
+  userId = 'first';
+  active = false;
+  const saved = await list();
+  assert.match(saved[0].rawText, /^В городе открылась выставка/u);
+  assert.doesNotMatch(saved[0].rawText, /999|123-45-67/);
+  assert.deepEqual(saved[0].media, []);
+  moderated = true;
+  assert.deepEqual(await list(), []);
+  assert.deepEqual(await (await change(false)).json(), { saved: false });
+  assert.equal(records.size, 0);
+  assert.equal((await change(true)).status, 404);
 });
 
 test('прямой запрос покупки бесплатной публикации не меняет баланс, статус и покупки', async () => {

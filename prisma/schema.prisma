@@ -27,6 +27,7 @@ model User {
   updatedAt                DateTime                 @updatedAt
   subscriptions            Subscription[]
   purchases                Purchase[]
+  savedNews                SavedNews[]
   transactions             Transaction[]
   categoryPreferences      UserCategoryPreference[]
   botDeliveries            BotDelivery[]
@@ -35,6 +36,21 @@ model User {
   externalIdentities       ExternalIdentity[]
 
   @@index([deletedAt])
+}
+
+model SavedNews {
+  userId         String
+  leadId         String
+  title          String
+  rawText        String
+  city           String
+  categoryName   String
+  publishedAt    DateTime
+  savedAt        DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, leadId])
+  @@index([userId, savedAt, leadId])
 }
 
 model ExternalIdentity {

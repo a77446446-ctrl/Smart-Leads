@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { LeadPhotos } from '@/components/cards/LeadPhotos';
 import { LeadEngagement } from '@/components/cards/LeadEngagement';
 import Image from 'next/image';
-import { MapPin, Clock, Phone, Link as LinkIcon } from 'lucide-react';
+import { Bookmark, MapPin, Clock, Phone, Link as LinkIcon } from 'lucide-react';
 import { LeadText, LeadIcon } from '@/components/ui/LeadText';
 import { leadMapLabel } from '@/lib/lead-map-link';
 import { knownLeadCity, leadLocationLabel } from '@/lib/lead-location';
@@ -15,6 +15,7 @@ interface LeadCardProps {
   isPurchased?: boolean;
   highlighted?: boolean;
   feedTheme?: ApplicationThemeId | null;
+  onNewsRemoved?: (id: string) => void;
 }
 
 const phoneContactClass = 'm-1 inline-flex items-center gap-1 whitespace-nowrap rounded border border-black bg-accent px-1.5 py-0.5 align-middle text-[11px] font-black text-black';
@@ -28,20 +29,49 @@ function formatLeadCreatedAt(value: unknown): string {
   return `${time}, ${day}`;
 }
 
-export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme }: LeadCardProps) => {
+export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onNewsRemoved }: LeadCardProps) => {
   const [expanded, setExpanded] = useState(false);
+  const [savedOverride, setSavedOverride] = useState<boolean | null>(null);
+  const [savingNews, setSavingNews] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const isInfo = lead.category?.slug === 'info' || lead.category?.name?.toLowerCase().includes('инфо');
   const isPublic = lead.accessMode === 'PUBLIC';
   const theme = isApplicationThemeId(lead.publicationTheme) ? lead.publicationTheme : feedTheme;
   const presentation = themePresentation(theme);
   const canBuy = Boolean(onBuy && !isPurchased && !isInfo && !isPublic);
+  const canSaveNews = isPublic && lead.publicationTheme === 'news' && typeof lead.isNewsSaved === 'boolean';
+  const isNewsSaved = savedOverride ?? Boolean(lead.isNewsSaved);
   const hasDetails = Boolean(canBuy && presentation.detailsLabel);
   const displayDate = lead.publishedAt || lead.createdAt;
 
   // Mask contacts if it's not purchased yet, regardless of price
   const shouldMask = !isPurchased && !isInfo && !isPublic;
   const locationLabel = theme === 'news' ? knownLeadCity(lead.city) : leadLocationLabel(lead.rawText, lead.city);
+
+  const toggleNews = async () => {
+    if (savingNews) return;
+    const saved = !isNewsSaved;
+    setSavingNews(true);
+    setSaveError('');
+    try {
+      const response = await fetch('/api/saved-news', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leadId: lead.id, saved }),
+      });
+      const result = await response.json().catch(() => null) as { saved?: boolean; error?: string } | null;
+      if (!response.ok || result?.saved !== saved) {
+        setSaveError(result?.error || 'Не удалось изменить сохранение новости');
+        return;
+      }
+      setSavedOverride(saved);
+      if (!saved) onNewsRemoved?.(lead.id);
+    } catch {
+      setSaveError('Не удалось изменить сохранение новости. Проверьте подключение и повторите.');
+    } finally {
+      setSavingNews(false);
+    }
+  };
 
   const renderTextWithLinks = (text: string, truncateAt?: number, markAddresses = true) => {
     if (!text) return null;
@@ -209,6 +239,20 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme }: L
         >
           {theme && !themeHasPublications(theme) ? presentation.actionLabel : 'Забрать контакт'}
         </button>
+      )}
+
+      {canSaveNews && (
+        <div className="relative z-10 mt-4 space-y-2">
+          <button type="button" onClick={toggleNews} disabled={savingNews}
+            aria-label={onNewsRemoved ? 'Убрать из сохранённых' : 'Сохранить новость'}
+            aria-pressed={onNewsRemoved ? undefined : isNewsSaved}
+            className="inline-flex min-h-11 items-center gap-2 border border-black bg-white px-3 text-xs font-bold hover:bg-zinc-100 disabled:opacity-60"
+          >
+            <Bookmark size={16} aria-hidden="true" fill={isNewsSaved ? 'currentColor' : 'none'} />
+            {savingNews ? 'Обновляем…' : onNewsRemoved ? 'Убрать из сохранённых' : isNewsSaved ? 'Сохранено' : 'Сохранить'}
+          </button>
+          {saveError && <p role="alert" className="text-xs font-medium text-red-700">{saveError}</p>}
+        </div>
       )}
 
       {isPurchased && !isInfo && lead.status !== 'ARCHIVED' && (

@@ -7,8 +7,14 @@ import { Loader2, Archive } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { themePresentation } from '@/lib/application-theme';
+import { SavedNewsList } from '@/components/cards/SavedNewsList';
 
 export default function MyLeadsPage() {
+  const { user } = useUser();
+  return user?.applicationTheme === 'news' ? <SavedNewsList /> : <PurchasedLeads />;
+}
+
+function PurchasedLeads() {
   const { user } = useUser();
   const presentation = themePresentation(user?.applicationTheme);
   const searchParams = useSearchParams();
