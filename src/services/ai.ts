@@ -118,7 +118,7 @@ export type LeadAnalyzer = {
   enabled: boolean;
   requested?: boolean;
   recordSaved?(local: boolean, fallback: boolean): void;
-  processLead(rawText: string, parseAll?: boolean, localOnly?: boolean): Promise<ProcessedLead>;
+  processLead(rawText: string, parseAll?: boolean): Promise<ProcessedLead>;
   status: string;
   summary(): string | null;
 };
@@ -254,7 +254,7 @@ function cityAppearsInText(city: string, text: string): boolean {
   }));
 }
 
-async function prepareLeadAnalyzer(): Promise<LeadAnalyzer> {
+async function prepareLeadAnalyzer(allowTimeoutRetry = true): Promise<LeadAnalyzer> {
   const rows = await prisma.setting.findMany({
     where: { key: { in: ['maks_spam_keywords', AI_ENABLED_KEY, AI_PROVIDER_KEY, 'maks_ai_api_key', POSITION_API_SETTING_KEY, APPLICATION_THEME_SETTING_KEY] } },
     select: { key: true, value: true },
@@ -279,6 +279,7 @@ async function prepareLeadAnalyzer(): Promise<LeadAnalyzer> {
   let countedResponses = 0;
   let modelTokens = 0;
   let providerFailure = '';
+  let retriedAfterTimeout = false;
   let invalidResponses = 0;
   let localSaved = 0;
   let fallbackSaved = 0;
@@ -291,7 +292,7 @@ async function prepareLeadAnalyzer(): Promise<LeadAnalyzer> {
       if (fallback) fallbackSaved++;
     },
     status,
-    async processLead(rawText, parseAll = false, localOnly = false) {
+    async processLead(rawText, parseAll = false) {
       const text = cleanLeadText(rawText);
       const stopWords = settings.get('maks_spam_keywords') || '';
       const normalized = text.toLowerCase().replace(/ё/g, 'е');
@@ -305,20 +306,30 @@ async function prepareLeadAnalyzer(): Promise<LeadAnalyzer> {
         ? { title: buildLeadTitle(text), category: 'other', city: 'Не указан', budget: '', score: 0, isSpam: true, categoryMatched: false, cleanedText: text }
         : fallbackScriptParse(text, categories);
       if (activeTheme && !cityAppearsInText(local.city, text)) local.city = 'Не указан';
-      if (localOnly || !provider || providerFailure || !text || (spam && !parseAll)) return local;
+      if (!provider || providerFailure || !text || (spam && !parseAll)) return local;
 
       const allowedCategories = categoriesAllowedForLead(text, categories);
       if (activeTheme && !allowedCategories.length) return local;
-      requests += 1;
+      const messages = buildAnalysisMessages(text, allowedCategories, theme);
       let response: AiChatCompletion;
-      try {
-        response = await provider.complete(buildAnalysisMessages(text, allowedCategories, theme));
-      } catch (error) {
-        // При сбое провайдера остальной проход завершается локально.
-        providerFailure = error instanceof PositionApiError || error instanceof AiAnalysisError ? error.message
-          : error instanceof Error && error.name === 'TimeoutError' ? 'Истекло время ожидания ответа.'
-          : 'Не удалось получить ответ провайдера.';
-        return local;
+      while (true) {
+        requests += 1;
+        try {
+          response = await provider.complete(messages);
+          break;
+        } catch (error) {
+          const timedOut = error instanceof PositionApiError ? error.status === 504
+            : error instanceof Error && error.name === 'TimeoutError';
+          // Один повтор на весь тематический проход ограничивает задержку при недоступности модели.
+          if (timedOut && activeTheme && allowTimeoutRetry && !retriedAfterTimeout) {
+            retriedAfterTimeout = true;
+            continue;
+          }
+          providerFailure = error instanceof PositionApiError || error instanceof AiAnalysisError ? error.message
+            : timedOut ? 'Истекло время ожидания ответа.'
+            : 'Не удалось получить ответ провайдера.';
+          return local;
+        }
       }
       if (response.totalTokens !== null) {
         countedResponses += 1;
@@ -340,16 +351,17 @@ async function prepareLeadAnalyzer(): Promise<LeadAnalyzer> {
       if (!requests) return prefix + (localSaved || fallbackSaved ? '. ' + counts : '. Нет новых сообщений для ИИ.');
       const usage = countedResponses ? ', токенов модели по ответам: ' + modelTokens : ', расход токенов в ответах не указан';
       const invalid = invalidResponses ? ', некорректных ответов: ' + invalidResponses : '';
-      const fallback = providerFailure ? '. ' + providerFailure + ' После сбоя провайдера использованы локальные правила.' : '';
-      return prefix + ', разобрано ' + analyzed + usage + invalid + fallback + '. ' + counts;
+      const retry = retriedAfterTimeout ? ', повторов после тайм-аута: 1' : '';
+      const fallback = providerFailure ? '. ' + providerFailure.replace(/\.$/, '') + '. После сбоя провайдера использованы локальные правила' : '';
+      return prefix + ', разобрано ' + analyzed + usage + invalid + retry + fallback + '. ' + counts;
     },
   };
 }
 
 export const aiService = {
   prepare: prepareLeadAnalyzer,
-  async processLead(rawText: string, parseAll = false, localOnly = false): Promise<ProcessedLead> {
-    const analyzer = await prepareLeadAnalyzer();
-    return analyzer.processLead(rawText, parseAll, localOnly);
+  async processLead(rawText: string, parseAll = false): Promise<ProcessedLead> {
+    const analyzer = await prepareLeadAnalyzer(false);
+    return analyzer.processLead(rawText, parseAll);
   },
 };

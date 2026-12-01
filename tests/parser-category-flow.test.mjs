@@ -190,6 +190,51 @@ test('ошибка выбранного провайдера завершает 
   assert.match(analyzer.summary(), /запросов 2, разобрано 0.*локальные правила/);
 });
 
+test('PositionAPI повторяет первый тайм-аут один раз за тематический проход', async t => {
+  const oldSecret = process.env.AUTH_SESSION_SECRET;
+  process.env.AUTH_SESSION_SECRET = 'parser-position-timeout-session-secret';
+  t.after(() => {
+    if (oldSecret === undefined) delete process.env.AUTH_SESSION_SECRET;
+    else process.env.AUTH_SESSION_SECRET = oldSecret;
+  });
+  const settings = {
+    application_theme: 'jobs', maks_ai_enabled: 'true', maks_ai_provider: 'position-api',
+    [secrets.POSITION_API_SETTING_KEY]: position.encryptPositionApiConfig({ apiKey: 'sk-test-position', model: 'deepseek-v4-pro' }),
+  };
+  let timeouts = new Set([1, 4]);
+  const requests = [];
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://positionapi.top/v1/chat/completions');
+    requests.push(options.body);
+    if (timeouts.has(requests.length)) return new Response(null, { status: 504 });
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify({ category: 'cleaning', isRelevant: true, isSpam: false, score: 90 }) } }],
+    });
+  });
+
+  const firstText = 'Нужно привести в порядок офис';
+  const nextText = 'После ремонта нужно привести в порядок помещение';
+  const app = harness({ settings });
+  const analyzer = await app.prepare();
+  assert.equal((await analyzer.processLead(firstText, true)).category, 'cleaning');
+  assert.equal(requests[0], requests[1]);
+  assert.equal((await analyzer.processLead(nextText, false)).category, 'cleaning');
+  assert.match(analyzer.summary(), /запросов 3, разобрано 2.*повторов после тайм-аута: 1/);
+  assert.doesNotMatch(analyzer.summary(), /локальные правила/);
+  assert.equal((await analyzer.processLead('Уборка склада', true)).analyzedByAi, undefined);
+  assert.equal((await analyzer.processLead('Уборка дома', true)).analyzedByAi, undefined);
+  assert.equal(fetchMock.mock.callCount(), 4);
+  assert.match(analyzer.summary(), /запросов 4, разобрано 2.*локальные правила/);
+
+  requests.length = 0;
+  timeouts = new Set([1, 2]);
+  const nextPass = await app.prepare();
+  assert.equal((await nextPass.processLead(firstText, true)).analyzedByAi, undefined);
+  assert.equal((await nextPass.processLead(nextText, true)).analyzedByAi, undefined);
+  assert.equal(requests.length, 2);
+  assert.match(nextPass.summary(), /запросов 2, разобрано 0.*повторов после тайм-аута: 1.*локальные правила/);
+});
+
 test('журнал различает отсутствующий ключ, несохранённую модель и ошибку чтения ключа', async t => {
   const oldSecret = process.env.AUTH_SESSION_SECRET;
   process.env.AUTH_SESSION_SECRET = 'parser-position-diagnostics-session-secret';

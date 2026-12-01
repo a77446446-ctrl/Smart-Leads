@@ -123,6 +123,32 @@ test('активный ИИ назначает категорию без клю�
   assert.equal(h.saved[0].city, 'Ковров');
 });
 
+test('режим «Всё» сохраняет выбранную ИИ категорию во всех темах и пропускает повтор из другого канала', async () => {
+  const cases = [
+    ['news', 'Спорт', 'Сборная вышла в финал чемпионата'],
+    ['jobs', 'Вакансии', 'Ищем специалиста на полную ставку'],
+    ['orders', 'Ремонт', 'Нужен мастер покрасить стены'],
+    ['property', 'Аренда квартир', 'Сдаю квартиру рядом с метро'],
+    ['goods', 'Электроника', 'Продам цифровой фотоаппарат'],
+    ['commerce', 'Опт', 'Поставим большую партию упаковки'],
+    ['services', 'Обучение', 'Ищу преподавателя английского'],
+    ['events', 'Концерты', 'В субботу выступит симфонический оркестр'],
+    ['free', 'Вещи', 'Отдаю зимнюю одежду бесплатно'],
+  ];
+  for (const [theme, name, text] of cases) {
+    const category = { id: `${theme}-category`, slug: `${theme}-category`, name, active: true };
+    const h = await harness({
+      theme, categories: [category],
+      analyzer: { enabled: true, processLead: async () => ({
+        analyzedByAi: true, category: category.slug, categoryMatched: true, isSpam: false, score: 90,
+      }) },
+    });
+    assert.equal(await h.run(text, true), true, theme);
+    assert.equal(await h.run(text, true, '2', [], undefined, undefined, 'https://max.ru/another'), false, theme);
+    assert.deepEqual(h.saved.map(row => row.categoryId), [category.id], theme);
+  }
+});
+
 test('целевой повторный разбор создаёт тематическую новость с медиа и счётчиками рядом со старым контактным лидом', async () => {
   const text = 'Источник\nИсточник\nСегодня футбольный турнир\nКонтакты (ссылки): https://max.ru/channel';
   const h = await harness({
@@ -313,16 +339,17 @@ test('новостные рубрики различают дипломатию,
     { id: 'culture', slug: 'culture', plusKeywords: 'блогер, новое шоу', active: true },
   ];
   const calls = [];
-  const analyzer = { enabled: true, processLead: async (text, all, localOnly) => {
-    calls.push(localOnly);
-    return { analyzedByAi: !localOnly, category: cases.find(([title]) => title === text)[1], categoryMatched: true, score: 90 };
+  const analyzer = { enabled: true, processLead: async (...args) => {
+    calls.push(args);
+    const [text] = args;
+    return { analyzedByAi: true, category: cases.find(([title]) => title === text)[1], categoryMatched: true, score: 90 };
   } };
   const h = await harness({ categories, analyzer });
   for (const [title, expected] of cases) {
     assert.equal(await h.run(title, true, expected), true);
     assert.equal(h.saved.at(-1).categoryId, expected);
   }
-  assert.deepEqual(calls, [false, false, true]);
+  assert.deepEqual(calls, cases.map(([title]) => [title, true]));
 });
 
 test('без ИИ равный результат у двух рубрик даёт резерв во «Всё» и пропуск в «Целевых»', async () => {

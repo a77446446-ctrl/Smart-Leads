@@ -165,8 +165,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
         if (original.length <= 15 || original.length >= 2000 || !hasActionableLeadContact(contactText) || hasOnlyExpiredLeadDates(original)) return false;
       }
       let metadata: Awaited<ReturnType<typeof aiService.processLead>> | null = null;
-      const localOnly = parseAll && Boolean(match.strongHeadlineMatch);
-      try { metadata = await (analyzer?.processLead ?? aiService.processLead)(body, parseAll, localOnly); }
+      try { metadata = await (analyzer?.processLead ?? aiService.processLead)(body, parseAll); }
       catch (error) {
         log(logs, 'Анализ метаданных недоступен: ' + safeParserError(error));
       }
