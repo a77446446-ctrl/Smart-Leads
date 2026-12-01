@@ -246,9 +246,13 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onN
           <button type="button" onClick={toggleNews} disabled={savingNews}
             aria-label={onNewsRemoved ? 'Убрать из сохранённых' : 'Сохранить новость'}
             aria-pressed={onNewsRemoved ? undefined : isNewsSaved}
-            className="inline-flex min-h-11 items-center gap-2 border border-black bg-white px-3 text-xs font-bold hover:bg-zinc-100 disabled:opacity-60"
+            className="inline-flex min-h-11 items-center gap-2 border border-black bg-white px-3.5 text-xs font-bold text-black
+              shadow-[4px_4px_0_#000,-4px_4px_0_#000] enabled:hover:bg-accent/10
+              enabled:active:translate-y-1 enabled:active:shadow-none
+              focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[5px] focus-visible:outline-black
+              motion-safe:transition-[background-color,box-shadow,transform] motion-safe:duration-150 disabled:opacity-60"
           >
-            <Bookmark size={16} aria-hidden="true" fill={isNewsSaved ? 'currentColor' : 'none'} />
+            <Bookmark size={16} aria-hidden="true" className={isNewsSaved ? 'fill-accent' : undefined} />
             {savingNews ? 'Обновляем…' : onNewsRemoved ? 'Убрать из сохранённых' : isNewsSaved ? 'Сохранено' : 'Сохранить'}
           </button>
           {saveError && <p role="alert" className="text-xs font-medium text-red-700">{saveError}</p>}

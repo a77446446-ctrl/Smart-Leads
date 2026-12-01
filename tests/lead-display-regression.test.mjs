@@ -148,8 +148,13 @@ test('новость читается без доступа к контакту,
   assert.doesNotMatch(html, /tel:|забрать контакт|контакт скрыт|бесплатно/iu);
   const savable = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...news, isNewsSaved: false } }));
   assert.match(savable, /aria-label="Сохранить новость" aria-pressed="false"/);
+  assert.doesNotMatch(savable, /fill-accent/);
+  const savedInFeed = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...news, isNewsSaved: true } }));
+  assert.match(savedInFeed, /aria-label="Сохранить новость" aria-pressed="true"/);
+  assert.match(savedInFeed, /lucide-bookmark fill-accent/);
   const saved = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...news, isNewsSaved: true }, onNewsRemoved() {} }));
   assert.match(saved, /aria-label="Убрать из сохранённых"/);
+  assert.match(saved, /lucide-bookmark fill-accent/);
   const old = renderToStaticMarkup(React.createElement(LeadCard, { lead, onBuy() {} }));
   assert.doesNotMatch(old, /tel:\+79991234567/);
   assert.match(old, /Забрать контакт/);

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 
 type Field = { value: string; configured: boolean };
 type Snapshot = Record<string, Field>;
-type Definition = { key: string; label: string; hint: string; secret?: boolean };
+type Definition = { key: string; label: string; hint: string; secret?: boolean; inactiveForSelfEmployed?: boolean };
 
 const groups: Array<{ title: string; description: string; fields: Definition[] }> = [
   {
@@ -16,10 +16,10 @@ const groups: Array<{ title: string; description: string; fields: Definition[] }
     ],
   },
   {
-    title: 'Telegram', description: 'Для входа пользователей: BotFather → ваш бот → Login Widget. Токен Telegram-бота здесь не нужен.',
+    title: 'Telegram', description: 'Пара Client ID и Client Secret для входа пользователей на сайт. Оба значения выдаёт BotFather в разделе Login Widget выбранного бота.',
     fields: [
       { key: 'TELEGRAM_CLIENT_ID', label: 'Client ID', hint: 'Числовой ID из раздела Login Widget.' },
-      { key: 'TELEGRAM_CLIENT_SECRET', label: 'Client Secret', hint: 'Скопируйте целиком из того же раздела.', secret: true },
+      { key: 'TELEGRAM_CLIENT_SECRET', label: 'Client Secret', hint: 'Вставьте секрет из Login Widget. Сервер использует его для подтверждения входа через Telegram.', secret: true },
     ],
   },
   {
@@ -33,13 +33,13 @@ const groups: Array<{ title: string; description: string; fields: Definition[] }
   {
     title: 'Оператор сервиса', description: 'Данные владельца экземпляра, который оказывает услугу конечным пользователям и принимает их платежи.',
     fields: [
-      { key: 'LEGAL_OPERATOR_TYPE', label: 'Статус оператора', hint: 'Для самозанятого ОГРНИП и юридический адрес не требуются в приложении.' },
+      { key: 'LEGAL_OPERATOR_TYPE', label: 'Статус оператора', hint: 'Если у вас есть статус ИП, выберите «ИП», в том числе при применении НПД.' },
       { key: 'LEGAL_DOCUMENT_VERSION', label: 'Версия документов', hint: 'Например, 2026-09-16. Измените при обновлении документов.' },
       { key: 'LEGAL_EFFECTIVE_DATE', label: 'Дата начала действия', hint: 'Например, 16 сентября 2026 года.' },
       { key: 'LEGAL_OPERATOR_NAME', label: 'Имя или название', hint: 'Настоящее имя самозанятого, ИП или название организации.' },
       { key: 'LEGAL_TAX_ID', label: 'ИНН', hint: 'Настоящий ИНН оператора.' },
-      { key: 'LEGAL_REGISTRATION_ID', label: 'ОГРН / ОГРНИП', hint: 'Заполняется компанией или ИП; самозанятый без ИП оставляет пустым.' },
-      { key: 'LEGAL_ADDRESS', label: 'Юридический адрес', hint: 'Заполняется компанией или ИП; для самозанятого без ИП необязателен.' },
+      { key: 'LEGAL_REGISTRATION_ID', label: 'ОГРН / ОГРНИП', hint: 'ОГРН организации или ОГРНИП предпринимателя.', inactiveForSelfEmployed: true },
+      { key: 'LEGAL_ADDRESS', label: 'Юридический адрес', hint: 'Адрес организации или ИП для реквизитов сервиса.', inactiveForSelfEmployed: true },
       { key: 'LEGAL_EMAIL', label: 'Email оператора', hint: 'Адрес для юридических обращений пользователей.' },
       { key: 'LEGAL_SUPPORT_EMAIL', label: 'Email поддержки', hint: 'Адрес для вопросов и обращений пользователей.' },
     ],
@@ -52,6 +52,7 @@ export default function InstancePage() {
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const isSelfEmployed = draft.LEGAL_OPERATOR_TYPE === 'SELF_EMPLOYED';
 
   useEffect(() => {
     fetch('/api/admin/instance-config', { cache: 'no-store' })
@@ -100,18 +101,22 @@ export default function InstancePage() {
       <h2 className="text-xl font-black">{group.title}</h2>
       <p className="mt-2 text-sm text-zinc-400">{group.description}</p>
       <div className="mt-5 space-y-6">
-        {group.fields.map(field => <div key={field.key} className="border-t border-zinc-700 pt-5">
-          <label htmlFor={field.key} className="block text-sm font-bold">{field.label}</label>
-          <p className="mt-1 text-xs text-zinc-400">{field.hint}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {field.key === 'LEGAL_OPERATOR_TYPE' ? <select id={field.key} value={draft[field.key] || 'SOLE_PROPRIETOR'} onChange={event => setDraft({ ...draft, [field.key]: event.target.value })} className="min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white">
-              <option value="SOLE_PROPRIETOR">ИП</option><option value="COMPANY">Организация</option><option value="SELF_EMPLOYED">Самозанятый</option>
-            </select> : <input id={field.key} type={field.secret ? 'password' : 'text'} autoComplete="off" value={draft[field.key] || ''} onChange={event => setDraft({ ...draft, [field.key]: event.target.value })} placeholder={field.secret && snapshot[field.key]?.configured ? 'Сохранено — введите новое значение только для замены' : 'Введите значение'} className="min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white" />}
-            <button type="button" disabled={Boolean(busy) || !snapshot[field.key] || (field.secret && !draft[field.key])} onClick={() => save(field.key)} className="rounded-lg bg-accent px-5 py-3 font-bold text-black disabled:opacity-40">Сохранить</button>
-            {field.secret && snapshot[field.key]?.configured && <button type="button" disabled={Boolean(busy)} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 px-3 py-3 text-sm">Удалить</button>}
-          </div>
-          {field.secret && <p className="mt-2 text-xs text-zinc-400">{snapshot[field.key]?.configured ? 'Секрет настроен' : 'Секрет не настроен'}</p>}
-        </div>)}
+        {group.fields.map(field => {
+          const inactive = isSelfEmployed && field.inactiveForSelfEmployed;
+          const label = isSelfEmployed && field.key === 'LEGAL_OPERATOR_NAME' ? 'ФИО' : field.label;
+          return <div key={field.key} className="border-t border-zinc-700 pt-5">
+            <label htmlFor={field.key} className="block text-sm font-bold">{label}</label>
+            <p className="mt-1 text-xs text-zinc-400">{inactive ? 'Поле доступно для ИП и организаций.' : field.hint}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {field.key === 'LEGAL_OPERATOR_TYPE' ? <select id={field.key} value={draft[field.key] || 'SOLE_PROPRIETOR'} onChange={event => setDraft({ ...draft, [field.key]: event.target.value })} className="min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white">
+                <option value="SOLE_PROPRIETOR">ИП</option><option value="COMPANY">Организация</option><option value="SELF_EMPLOYED">Самозанятый без ИП</option>
+              </select> : <input id={field.key} type={field.secret ? 'password' : 'text'} autoComplete="off" disabled={inactive} value={inactive ? '' : draft[field.key] || ''} onChange={event => setDraft({ ...draft, [field.key]: event.target.value })} placeholder={inactive ? '' : field.secret && snapshot[field.key]?.configured ? 'Сохранено — введите новое значение только для замены' : 'Введите значение'} className="min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white disabled:opacity-40" />}
+              <button type="button" disabled={inactive || Boolean(busy) || !snapshot[field.key] || (field.secret && !draft[field.key])} onClick={() => save(field.key)} className="rounded-lg bg-accent px-5 py-3 font-bold text-black disabled:opacity-40">Сохранить</button>
+              {field.secret && snapshot[field.key]?.configured && <button type="button" disabled={Boolean(busy)} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 px-3 py-3 text-sm">Удалить</button>}
+            </div>
+            {field.secret && <p className="mt-2 text-xs text-zinc-400">{snapshot[field.key]?.configured ? 'Секрет настроен' : 'Секрет не настроен'}</p>}
+          </div>;
+        })}
       </div>
       {group.title === 'MAX' && <button type="button" disabled={Boolean(busy)} onClick={connectMaxWebhook} className="mt-6 rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">Подключить webhook MAX</button>}
     </section>)}
