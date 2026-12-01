@@ -94,6 +94,7 @@ export async function GET(request: Request) {
         status: true,
         createdAt: true,
         publishedAt: true,
+        expiresAt: true,
         category: {
           select: { id: true, name: true, slug: true, paymentMode: true, imageUrl: true, showReactions: true },
         },
@@ -119,6 +120,7 @@ export async function GET(request: Request) {
     const savedNewsIds = new Set(savedNews.map(row => row.leadId));
 
     return NextResponse.json(visibleLeads.map((lead) => {
+      const { expiresAt, ...record } = lead;
       const isPublic = lead.accessMode === 'PUBLIC';
       const presentation = presentLeadEngagement(lead.rawText, lead.sourceEngagement);
       const isNews = isPublic && lead.publicationTheme === 'news';
@@ -128,14 +130,14 @@ export async function GET(request: Request) {
       const sourceEngagement = presentation.engagement?.show
         ? { ...presentation.engagement, body: '', reactions: lead.category.showReactions === false ? [] : presentation.engagement.reactions } : null;
       return owned ? {
-        ...lead,
+        ...record,
         sourceEngagement,
         title,
         rawText: cleanedText,
         ...(isNews ? { phone: null, sourceChat: null } : {}),
         isPurchased: true,
       } : {
-        ...lead,
+        ...record,
         sourceEngagement,
         title: isPublic ? title : redactContactInfo(title, true),
         rawText: isPublic ? cleanedText : redactContactInfo(cleanedText, true),
@@ -143,7 +145,7 @@ export async function GET(request: Request) {
         sourceChat: null,
         isPurchased: false,
         media: isPublic ? lead.media : [],
-        ...(isNews ? { isNewsSaved: savedNewsIds.has(lead.id) } : {}),
+        ...(isNews ? { isNewsSaved: savedNewsIds.has(lead.id), expiresAt } : {}),
       };
     }), { headers: { 'Cache-Control': 'private, no-store', ...(theme ? { 'X-Application-Theme': theme } : {}) } });
   } catch (error) {

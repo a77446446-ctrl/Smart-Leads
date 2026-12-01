@@ -7,6 +7,7 @@ import { Search, RefreshCw, Loader2 } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { isApplicationThemeId, themePresentation, type ApplicationThemeId } from '@/lib/application-theme';
 import { knownLeadCity } from '@/lib/lead-location';
+import { readNewsFeedCache, writeNewsFeedCache } from '@/lib/news-feed-cache';
 
 
 export default function DashboardPage() {
@@ -14,7 +15,10 @@ export default function DashboardPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const focusedLeadId = searchParams.get('lead');
-  const [leads, setLeads] = useState<any[]>([]);
+  const newsCacheUserId = focusedLeadId ? null : user?.id ?? null;
+  const [leads, setLeads] = useState<any[]>(() =>
+    newsCacheUserId && user?.applicationTheme === 'news' ? readNewsFeedCache(newsCacheUserId) : [],
+  );
   const [theme, setTheme] = useState<ApplicationThemeId | null>(isApplicationThemeId(user?.applicationTheme) ? user.applicationTheme : null);
   const presentation = themePresentation(theme);
   const showCityFilter = theme !== 'news';
@@ -35,6 +39,7 @@ export default function DashboardPage() {
       const leadQuery = focusedLeadId ? `&leadId=${encodeURIComponent(focusedLeadId)}` : '';
       const response = await fetch(`/api/leads?status=NEW&take=200${leadQuery}`, { signal: AbortSignal.timeout(12000) });
       if (response.status === 401) {
+        if (newsCacheUserId) writeNewsFeedCache(newsCacheUserId, []);
         setLeads([]);
         setLoadError('Сессия истекла. Войдите снова, чтобы открыть ленту.');
         return;
@@ -44,6 +49,7 @@ export default function DashboardPage() {
       if (!Array.isArray(data)) throw new Error('Сервер вернул неожиданный формат ленты.');
       if (!showLoading && document.querySelector('dialog[data-lead-photo][open]')) return;
       const savedTheme = response.headers.get('X-Application-Theme') ?? (focusedLeadId ? data[0]?.publicationTheme : null);
+      if (newsCacheUserId) writeNewsFeedCache(newsCacheUserId, savedTheme === 'news' ? data : []);
       setTheme(isApplicationThemeId(savedTheme) ? savedTheme : null);
       setLeads(data);
       setLoadError('');
@@ -54,7 +60,7 @@ export default function DashboardPage() {
       leadsRequestRef.current = false;
       if (showLoading) setLoading(false);
     }
-  }, [focusedLeadId]);
+  }, [focusedLeadId, newsCacheUserId]);
 
   useEffect(() => {
     fetchLeads();

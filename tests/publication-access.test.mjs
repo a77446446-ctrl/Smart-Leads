@@ -6,6 +6,7 @@ import * as titles from '../src/lib/lead-title.ts';
 import * as content from '../src/lib/lead-content.ts';
 import * as engagement from '../src/lib/lead-engagement.ts';
 import { readBoundedJson } from '../src/lib/bounded-json.ts';
+import { readNewsFeedCache, writeNewsFeedCache } from '../src/lib/news-feed-cache.ts';
 
 class AuthenticationError extends Error {}
 const next = { NextResponse: { json: (body, init) => Response.json(body, init) } };
@@ -41,7 +42,7 @@ test('лента новостей читает только публичную �
   const news = {
     id: 'news-post', rawText: text, title: 'RT на русском', category: { slug: 'other', name: 'Другое' },
     accessMode: 'PUBLIC', publicationTheme: 'news', phone: '+79991234567',
-    media: [{ id: 'photo', mimeType: 'image/png' }],
+    media: [{ id: 'photo', mimeType: 'image/png' }], expiresAt: new Date('2026-12-01T18:00:00Z'),
     sourceEngagement: { body: text, show: true, reactions: [{ count: '17', emoji: '👍' }], views: '8,1К', time: '16:17' },
   };
   const legacy = { ...news, id: 'legacy', publicationTheme: null, accessMode: 'CONTACT' };
@@ -71,8 +72,40 @@ test('лента новостей читает только публичную �
   assert.equal(rows[0].title, rows[0].rawText);
   assert.equal(rows[0].phone, null);
   assert.equal(rows[0].isNewsSaved, true);
+  assert.equal(rows[0].expiresAt, '2026-12-01T18:00:00.000Z');
   assert.deepEqual(rows[0].media, news.media);
   assert.deepEqual(rows[0].sourceEngagement, { ...news.sourceEngagement, body: '' });
+});
+
+test('кеш вкладки отдаёт только действующие новости этого пользователя и очищается после пустой выдачи', t => {
+  const entries = new Map();
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    sessionStorage: {
+      getItem: key => entries.get(key),
+      setItem: (key, value) => entries.set(key, value),
+      removeItem: key => entries.delete(key),
+    },
+  } });
+  t.after(() => {
+    if (windowDescriptor) Object.defineProperty(globalThis, 'window', windowDescriptor);
+    else delete globalThis.window;
+  });
+  const started = Date.parse('2026-12-01T10:00:00Z');
+  let now = started;
+  t.mock.method(Date, 'now', () => now);
+  const news = { id: '1', publicationTheme: 'news', accessMode: 'PUBLIC', title: 'Новости', rawText: 'Содержание', expiresAt: null };
+  const expiring = { ...news, id: '2', expiresAt: '2026-12-01T10:01:00Z' };
+  writeNewsFeedCache('reader', [news, expiring, { ...news, accessMode: 'CONTACT' }, { ...news, publicationTheme: 'events' }]);
+  assert.deepEqual(readNewsFeedCache('reader'), [news, expiring]);
+  assert.deepEqual(readNewsFeedCache('another'), []);
+  now += 60_000;
+  assert.deepEqual(readNewsFeedCache('reader'), [news]);
+  now = started + 30 * 60_000;
+  assert.deepEqual(readNewsFeedCache('reader'), []);
+  writeNewsFeedCache('reader', [news]);
+  writeNewsFeedCache('reader', []);
+  assert.equal(entries.size, 0);
 });
 
 test('все рубрики идут по времени, копия новости уступает карточке из «Спорта» с тем же видимым текстом', async () => {
