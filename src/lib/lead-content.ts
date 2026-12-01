@@ -119,6 +119,7 @@ type UniqueLeadCandidate = {
   phone?: string | null;
   media?: { id: string }[];
   accessMode?: string;
+  publicationTheme?: string | null;
   publishedAt?: string | Date | null;
   createdAt?: string | Date | null;
 };
@@ -144,23 +145,45 @@ function shouldReplacePublicCard(current: UniqueLeadCandidate, incoming: UniqueL
   return canonicalPublicationText(incoming.rawText).length > canonicalPublicationText(current.rawText).length;
 }
 
+const NEWS_ASIDE_BEFORE_ATTRIBUTION = /\s+[—–-]\s+(?:в частности|например|в том числе),?\s+[^.!?;]{10,240}?,\s+(?=(?:заявил[аи]?|сообщил[аи]?|отметил[аи]?|сказал[аи]?|уточнил[аи]?|добавил[аи]?|подчеркнул[аи]?)\s)/u;
+
+function newsTextWithoutAside(lead: UniqueLeadCandidate, canonical: string): string | null {
+  if (lead.publicationTheme !== 'news') return null;
+  const simplified = canonical.replace(NEWS_ASIDE_BEFORE_ATTRIBUTION, ', ');
+  return simplified === canonical ? null : simplified;
+}
+
+/** В ленте сводим версии цитаты с редакционной вставкой, если остальной текст совпадает. */
+function sameNewsWithAside(first: string, firstWithoutAside: string | null, second: string, secondWithoutAside: string | null): boolean {
+  if (Boolean(firstWithoutAside) === Boolean(secondWithoutAside)) return false;
+  const firstText = (firstWithoutAside ?? first).replace(/[.!?…]+$/u, '');
+  const secondText = (secondWithoutAside ?? second).replace(/[.!?…]+$/u, '');
+  const [shorter, longer] = firstText.length <= secondText.length ? [firstText, secondText] : [secondText, firstText];
+  if (shorter.length < 90 || !longer.startsWith(shorter)) return false;
+  const tail = longer.slice(shorter.length);
+  return !tail || /^(?:[.!?])?(?:\s|$)/u.test(tail);
+}
+
 /** Старые записи остаются в БД вместе с покупками; в списке показываем одну копию. */
 export function uniqueLeadCards<T extends UniqueLeadCandidate>(leads: T[]): T[] {
   const positions = new Map<string, number>();
-  const publicEntries: { index: number; lead: T; canonical: string }[] = [];
+  const publicEntries: { index: number; lead: T; canonical: string; withoutAside: string | null }[] = [];
   const visible: T[] = [];
   for (const lead of leads) {
     if (!cleanLeadText(lead.rawText)) { visible.push(lead); continue; }
     if (lead.accessMode === 'PUBLIC') {
       const canonical = canonicalPublicationText(lead.rawText);
-      const match = publicEntries.find(({ lead: existing, canonical: previous }) =>
+      const withoutAside = newsTextWithoutAside(lead, canonical);
+      const match = publicEntries.find(({ lead: existing, canonical: previous, withoutAside: previousWithoutAside }) =>
         withinSamePublicationWindow(lead, existing)
-        && equivalentCanonicalTexts(canonical, previous),
+        && (equivalentCanonicalTexts(canonical, previous)
+          || (lead.publicationTheme === 'news' && existing.publicationTheme === 'news'
+            && sameNewsWithAside(canonical, withoutAside, previous, previousWithoutAside))),
       );
       if (!match) {
         const index = visible.length;
         visible.push(lead);
-        publicEntries.push({ index, lead, canonical });
+        publicEntries.push({ index, lead, canonical, withoutAside });
       } else if (shouldReplacePublicCard(visible[match.index], lead)) {
         const merged = !(lead.media?.length) && visible[match.index].media?.length
           ? { ...lead, media: visible[match.index].media }
@@ -168,6 +191,7 @@ export function uniqueLeadCards<T extends UniqueLeadCandidate>(leads: T[]): T[] 
         visible[match.index] = merged;
         match.lead = merged;
         match.canonical = canonical;
+        match.withoutAside = withoutAside;
       }
       continue;
     }

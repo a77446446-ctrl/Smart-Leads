@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { cleanLeadText } from '../src/lib/lead-display.ts';
 import { buildLeadTitle } from '../src/lib/lead-title.ts';
-import { uniqueLeadCards } from '../src/lib/lead-content.ts';
+import { areEquivalentPublications, uniqueLeadCards } from '../src/lib/lead-content.ts';
 import { buildLeadContentFingerprint } from '../src/lib/lead-identity.ts';
 import { backfillLeadIdentities } from '../src/lib/lead-identity-backfill.ts';
 import { isLeadAddressLine, leadLocationLabel } from '../src/lib/lead-location.ts';
@@ -93,6 +93,29 @@ test('одинаковые новости с разной подписью ил�
   const result = uniqueLeadCards([updatedWithUpd, sameLowerUpper, first]);
   assert.equal(result.length, 1);
   assert.equal(result[0].media.length, 1);
+});
+
+test('лента объединяет новость с уточнением в середине цитаты и сохраняет полную карточку', () => {
+  const opening = 'Переохлаждения российской экономики нет';
+  const attribution = 'заявила Набиуллина на форуме «Россия зовет!».';
+  const tail = 'По ее словам, повышения ключевой ставки не потребуется, если инфляция и инфляционные ожидания будут снижаться.';
+  const short = {
+    accessMode: 'PUBLIC', publicationTheme: 'news', publishedAt: '2026-12-01T07:51:09Z',
+    rawText: `${opening}, ${attribution}\n\n${tail}`, media: [{ id: 'short-photo' }],
+  };
+  const full = {
+    ...short, publishedAt: '2026-12-01T07:51:00Z', media: [{ id: 'full-photo' }],
+    rawText: `${opening} — в частности, быстрого роста уровня безработицы и падения доходов населения не фиксируется, ${attribution}\n\n${tail}\nСтавку рассмотрят на следующем заседании.`,
+  };
+  assert.deepEqual(uniqueLeadCards([short, full]), [full]);
+  assert.deepEqual(uniqueLeadCards([full, short]), [full]);
+  assert.equal(uniqueLeadCards([short, { ...full, media: [] }])[0], short);
+
+  const anotherForecast = { ...short, rawText: short.rawText.replace('не потребуется', 'потребуется') };
+  assert.equal(uniqueLeadCards([anotherForecast, full]).length, 2);
+  assert.equal(uniqueLeadCards([short, { ...full, publishedAt: '2026-12-02T07:51:00Z' }]).length, 2);
+  assert.equal(uniqueLeadCards([{ ...short, publicationTheme: 'events' }, { ...full, publicationTheme: 'events' }]).length, 2);
+  assert.equal(areEquivalentPublications(short.rawText, full.rawText), false);
 });
 
 // Исполняем реальные TSX-компоненты через React SSR, без подмены их разметки.
