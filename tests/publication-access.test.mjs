@@ -75,6 +75,43 @@ test('лента новостей читает только публичную �
   assert.deepEqual(rows[0].sourceEngagement, { ...news.sourceEngagement, body: '' });
 });
 
+test('все рубрики идут по времени, копия новости уступает карточке из «Спорта» с тем же видимым текстом', async () => {
+  const sportsText = 'Хоккейная сборная встретится с командой из Казани в финале турнира.';
+  const entry = (id, name, slug, hours, text, extras = {}) => ({
+    id, categoryId: slug, category: { name, slug }, rawText: text, title: text,
+    accessMode: 'PUBLIC', publicationTheme: 'news', publishedAt: new Date(`2026-12-01T${hours}:00:00Z`),
+    ...extras,
+  });
+  const copy = entry('copy', 'Разное', 'other-news', '16', 'Лента первого источника', {
+    sourceEngagement: { body: sportsText.slice(0, -1), show: true },
+    media: [{ id: 'rink', mimeType: 'image/png' }],
+  });
+  const news = [
+    copy,
+    entry('politics', 'Политика', 'politics', '15', 'В парламенте утвердили новый бюджет'),
+    entry('sport', 'Спорт', 'sport', '14', 'Лента второго источника', { sourceEngagement: { body: sportsText, show: true } }),
+    entry('other', 'Разное', 'other-news', '13', 'В городе встретили первый снег'),
+  ];
+  const route = loadTs('src/app/api/leads/route.ts', {
+    'next/server': next,
+    '@/lib/auth/current-user': { AuthenticationError, requireCurrentUser: async () => ({ id: 'reader' }) },
+    '@/lib/prisma': { prisma: {
+      setting: { findUnique: async () => ({ value: 'news' }) },
+      lead: { findMany: async ({ where }) => news.filter(row => !where.categoryId || row.categoryId === where.categoryId) },
+      savedNews: { findMany: async () => [] },
+    } },
+    '@/lib/lead-engagement': engagement, '@/lib/application-theme': themeSettings, '@/lib/publication-policy': publicationPolicy,
+    '@/lib/redact-contact': contacts, '@/lib/lead-title': titles, '@/lib/lead-content': content,
+  });
+  const response = await route.GET(new Request('https://app.example/api/leads?categoryId=all'));
+  const items = await response.json();
+  assert.deepEqual(items.map(row => row.category.name), ['Политика', 'Спорт', 'Разное']);
+  assert.equal(items[1].rawText, sportsText);
+  assert.deepEqual(items[1].media, copy.media);
+  const filtered = await route.GET(new Request('https://app.example/api/leads?categoryId=sport'));
+  assert.deepEqual((await filtered.json()).map(row => row.id), ['sport']);
+});
+
 test('отключение реакций у рубрики скрывает смайлики в ленте, сохраняя просмотры и время', async () => {
   const news = {
     id: 'news-hidden-reactions',

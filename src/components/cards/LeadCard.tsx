@@ -38,6 +38,7 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onN
   const isInfo = lead.category?.slug === 'info' || lead.category?.name?.toLowerCase().includes('инфо');
   const isPublic = lead.accessMode === 'PUBLIC';
   const theme = isApplicationThemeId(lead.publicationTheme) ? lead.publicationTheme : feedTheme;
+  const isNews = theme === 'news';
   const presentation = themePresentation(theme);
   const canBuy = Boolean(onBuy && !isPurchased && !isInfo && !isPublic);
   const canSaveNews = isPublic && lead.publicationTheme === 'news' && typeof lead.isNewsSaved === 'boolean';
@@ -47,7 +48,7 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onN
 
   // Mask contacts if it's not purchased yet, regardless of price
   const shouldMask = !isPurchased && !isInfo && !isPublic;
-  const locationLabel = theme === 'news' ? knownLeadCity(lead.city) : leadLocationLabel(lead.rawText, lead.city);
+  const locationLabel = isNews ? knownLeadCity(lead.city) : leadLocationLabel(lead.rawText, lead.city);
 
   const toggleNews = async () => {
     if (savingNews) return;
@@ -166,9 +167,13 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onN
 
   return (
     <div id={`lead-${lead.id}`} className={`bg-white border-2 border-black p-4 md:p-5 flex flex-col h-full relative shadow-[4px_4px_0_0_#000] ${highlighted ? 'ring-4 ring-accent ring-offset-2' : ''}`}>
+      {isNews && lead.category?.imageUrl && (
+        <div className="pointer-events-none absolute bottom-1 right-1 h-32 w-32 opacity-[0.18] md:h-40 md:w-40">
+          <Image src={lead.category.imageUrl} alt="" fill sizes="(min-width: 768px) 160px, 128px" className="object-contain object-right-bottom grayscale" />
+        </div>
+      )}
       <div className="flex-grow z-10 relative">
-        {/* Background Watermark Image */}
-        {lead.category?.imageUrl && (
+        {!isNews && lead.category?.imageUrl && (
           <div className="absolute bottom-0 right-2 w-40 h-40 opacity-[0.15] mix-blend-multiply pointer-events-none flex items-end justify-end z-[-1]">
             <Image src={lead.category.imageUrl} alt="" fill sizes="160px" className="object-contain grayscale" />
           </div>

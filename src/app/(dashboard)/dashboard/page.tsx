@@ -42,6 +42,7 @@ export default function DashboardPage() {
       if (!response.ok) throw new Error(`Сервер вернул ${response.status}`);
       const data = await response.json();
       if (!Array.isArray(data)) throw new Error('Сервер вернул неожиданный формат ленты.');
+      if (!showLoading && document.querySelector('dialog[data-lead-photo][open]')) return;
       const savedTheme = response.headers.get('X-Application-Theme') ?? (focusedLeadId ? data[0]?.publicationTheme : null);
       setTheme(isApplicationThemeId(savedTheme) ? savedTheme : null);
       setLeads(data);
@@ -60,7 +61,7 @@ export default function DashboardPage() {
 
 
     const intervalId = setInterval(() => {
-      if (!document.hidden) void fetchLeads(false);
+      if (!document.hidden && !document.querySelector('dialog[data-lead-photo][open]')) void fetchLeads(false);
     }, 30_000);
     return () => clearInterval(intervalId);
   }, [fetchLeads]);

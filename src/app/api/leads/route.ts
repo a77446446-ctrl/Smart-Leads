@@ -100,13 +100,17 @@ export async function GET(request: Request) {
       },
     }));
 
+    const publicationText = (lead: typeof leads[number], text: string) =>
+      lead.publicationTheme === 'news' ? removeNewsContacts(text) : text;
     const visibleLeads = owned
       ? leads
       : uniqueLeadCards(leads
         .filter((lead) => lead.accessMode === 'PUBLIC' || lead.allowContactless
           || lead.category.slug === 'info'
-          || hasActionableLeadContact([lead.title, lead.rawText, lead.phone || ''].join('\n')))
-        ).slice(0, take);
+          || hasActionableLeadContact([lead.title, lead.rawText, lead.phone || ''].join('\n'))),
+        (lead) => publicationText(lead, presentLeadEngagement(lead.rawText, lead.sourceEngagement).text),
+      ).sort((left, right) => Number(right.publishedAt ?? right.createdAt ?? 0) - Number(left.publishedAt ?? left.createdAt ?? 0))
+        .slice(0, take);
 
     const newsIds = owned ? [] : visibleLeads.filter(lead => lead.accessMode === 'PUBLIC' && lead.publicationTheme === 'news').map(lead => lead.id);
     const savedNews = newsIds.length ? await withRetry(() => prisma.savedNews.findMany({
@@ -118,7 +122,7 @@ export async function GET(request: Request) {
       const isPublic = lead.accessMode === 'PUBLIC';
       const presentation = presentLeadEngagement(lead.rawText, lead.sourceEngagement);
       const isNews = isPublic && lead.publicationTheme === 'news';
-      const cleanedText = isNews ? removeNewsContacts(presentation.text) : isPublic ? presentation.text : cleanLeadText(presentation.text);
+      const cleanedText = isPublic ? publicationText(lead, presentation.text) : cleanLeadText(presentation.text);
       const title = isNews ? (cleanedText ? buildLeadTitle(cleanedText) : 'Новость') : isPublic ? lead.title : buildLeadTitle(lead.rawText, lead.title);
       // Тело статистики тоже может содержать контакты: в ответ отдаём только счётчики.
       const sourceEngagement = presentation.engagement?.show

@@ -118,6 +118,7 @@ type UniqueLeadCandidate = {
   rawText: string;
   phone?: string | null;
   media?: { id: string }[];
+  category?: { slug: string; name?: string };
   accessMode?: string;
   publicationTheme?: string | null;
   publishedAt?: string | Date | null;
@@ -138,11 +139,21 @@ function withinSamePublicationWindow(first: UniqueLeadCandidate, second: UniqueL
   return Math.abs(firstMs - secondMs) <= 18 * 3_600_000;
 }
 
-function shouldReplacePublicCard(current: UniqueLeadCandidate, incoming: UniqueLeadCandidate): boolean {
+function hasSpecificCategory(lead: UniqueLeadCandidate): boolean {
+  const category = lead.category;
+  return Boolean(category && category.slug !== 'other' && category.slug !== `other-${lead.publicationTheme}`
+    && !['Другое', 'Прочее', 'Other'].includes(category.name || ''));
+}
+
+function shouldReplacePublicCard(current: UniqueLeadCandidate, incoming: UniqueLeadCandidate, currentText: string, incomingText: string): boolean {
+  const currentCategorized = hasSpecificCategory(current);
+  const incomingCategorized = hasSpecificCategory(incoming);
+  if (currentCategorized !== incomingCategorized) return incomingCategorized;
+
   const currentMedia = current.media?.length || 0;
   const incomingMedia = incoming.media?.length || 0;
   if (incomingMedia !== currentMedia) return incomingMedia > currentMedia;
-  return canonicalPublicationText(incoming.rawText).length > canonicalPublicationText(current.rawText).length;
+  return incomingText.length > currentText.length;
 }
 
 const NEWS_ASIDE_BEFORE_ATTRIBUTION = /\s+[—–-]\s+(?:в частности|например|в том числе),?\s+[^.!?;]{10,240}?,\s+(?=(?:заявил[аи]?|сообщил[аи]?|отметил[аи]?|сказал[аи]?|уточнил[аи]?|добавил[аи]?|подчеркнул[аи]?)\s)/u;
@@ -165,17 +176,16 @@ function sameNewsWithAside(first: string, firstWithoutAside: string | null, seco
 }
 
 /** Старые записи остаются в БД вместе с покупками; в списке показываем одну копию. */
-export function uniqueLeadCards<T extends UniqueLeadCandidate>(leads: T[]): T[] {
+export function uniqueLeadCards<T extends UniqueLeadCandidate>(leads: T[], publicationText: (lead: T) => string = lead => lead.rawText): T[] {
   const positions = new Map<string, number>();
   const publicEntries: { index: number; lead: T; canonical: string; withoutAside: string | null }[] = [];
   const visible: T[] = [];
   for (const lead of leads) {
-    if (!cleanLeadText(lead.rawText)) { visible.push(lead); continue; }
     if (lead.accessMode === 'PUBLIC') {
-      const canonical = canonicalPublicationText(lead.rawText);
+      const canonical = canonicalPublicationText(publicationText(lead)).replace(/[.!?…]+$/u, '');
       const withoutAside = newsTextWithoutAside(lead, canonical);
       const match = publicEntries.find(({ lead: existing, canonical: previous, withoutAside: previousWithoutAside }) =>
-        withinSamePublicationWindow(lead, existing)
+        lead.publicationTheme === existing.publicationTheme && withinSamePublicationWindow(lead, existing)
         && (equivalentCanonicalTexts(canonical, previous)
           || (lead.publicationTheme === 'news' && existing.publicationTheme === 'news'
             && sameNewsWithAside(canonical, withoutAside, previous, previousWithoutAside))),
@@ -184,17 +194,20 @@ export function uniqueLeadCards<T extends UniqueLeadCandidate>(leads: T[]): T[] 
         const index = visible.length;
         visible.push(lead);
         publicEntries.push({ index, lead, canonical, withoutAside });
-      } else if (shouldReplacePublicCard(visible[match.index], lead)) {
-        const merged = !(lead.media?.length) && visible[match.index].media?.length
-          ? { ...lead, media: visible[match.index].media }
-          : lead;
-        visible[match.index] = merged;
-        match.lead = merged;
-        match.canonical = canonical;
-        match.withoutAside = withoutAside;
+      } else {
+        const replace = shouldReplacePublicCard(match.lead, lead, match.canonical, canonical);
+        const preferred = replace ? lead : match.lead;
+        const copy = replace ? match.lead : lead;
+        const merged = !preferred.media?.length && copy.media?.length ? { ...preferred, media: copy.media } : preferred;
+        visible[match.index] = match.lead = merged;
+        if (replace) {
+          match.canonical = canonical;
+          match.withoutAside = withoutAside;
+        }
       }
       continue;
     }
+    if (!cleanLeadText(lead.rawText)) { visible.push(lead); continue; }
     // Старая неверная дата или повторная публикация из другого чата не должна
     // занимать несколько карточек с одинаковым содержимым в текущей ленте.
     const key = currentLeadContentKey(lead);
@@ -202,9 +215,12 @@ export function uniqueLeadCards<T extends UniqueLeadCandidate>(leads: T[]): T[] 
     if (previous === undefined) {
       positions.set(key, visible.length);
       visible.push(lead);
-    } else if ((lead.media?.length || 0) > (visible[previous].media?.length || 0)) {
-      // Для одинакового текста оставляем версию с фотографиями.
-      visible[previous] = lead;
+    } else {
+      const current = visible[previous];
+      const categorized = hasSpecificCategory(lead);
+      if (categorized !== hasSpecificCategory(current) ? categorized : (lead.media?.length || 0) > (current.media?.length || 0)) {
+        visible[previous] = lead;
+      }
     }
   }
   return visible;

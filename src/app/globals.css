@@ -17,6 +17,10 @@ body {
   font-family: 'Inter', Arial, sans-serif;
 }
 
+html:has(dialog[data-lead-photo][open]) {
+  overflow: hidden;
+}
+
 @layer components {
   .glass-panel {
     @apply bg-white border border-black;
