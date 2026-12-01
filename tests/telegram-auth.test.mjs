@@ -89,6 +89,8 @@ test('маршруты Telegram используют серверный code flo
 
   assert.match(login, /Войти через Telegram/);
   assert.match(login, /\/api\/auth\/telegram\/start/);
+  assert.doesNotMatch(login, /href="\/api\/auth\/telegram\/start"\s+aria-disabled/);
+  assert.match(login, /href="\/api\/auth\/telegram\/start\?manual=1"/);
   assert.match(start, /createTelegramLoginRequest/);
   assert.match(callback, /exchangeTelegramAuthorizationCode/);
   assert.match(callback, /verifyTelegramIdToken/);
@@ -151,6 +153,31 @@ test('начало входа и ошибка настройки возвращ�
   assert.ok(response.cookies.get('telegram_login_state')?.value);
   delete process.env.TELEGRAM_CLIENT_ID;
   assert.equal((await route.GET(request)).headers.get('location'), 'https://client.example/login?error=telegram_not_configured');
+});
+
+test('ручной вход Telegram показывает прямую ссылку с действительным PKCE в том же браузере', async () => {
+  configurePublicLogin();
+  const auth = loadTelegramAuth();
+  const route = loadTs('src/app/api/auth/telegram/start/route.ts', {
+    '@/lib/app-origin': appOrigin,
+    '@/lib/auth/telegram-oidc': auth,
+  });
+  const response = await route.GET(new Request('http://localhost:3000/api/auth/telegram/start?manual=1'));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('location'), null);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.match(response.headers.get('content-type'), /^text\/html/);
+  const html = await response.text();
+  const href = html.match(/href="([^"]+)">Открыть страницу Telegram<\/a>/)?.[1];
+  assert.ok(href);
+  const url = new URL(href.replaceAll('&amp;', '&'));
+  assert.equal(url.origin + url.pathname, 'https://oauth.telegram.org/auth');
+  assert.equal(url.searchParams.get('redirect_uri'), 'https://client.example/api/auth/telegram/callback');
+  const cookie = response.cookies.get('telegram_login_state');
+  assert.ok(cookie?.httpOnly && cookie.secure && cookie.sameSite === 'lax');
+  const state = auth.verifyTelegramLoginState(cookie.value, url.searchParams.get('state'));
+  assert.equal(url.searchParams.get('code_challenge'), createHash('sha256').update(state.verifier).digest('base64url'));
+  assert.doesNotMatch(html, /telegram-client-secret-value/);
 });
 
 test('callback Telegram сохраняет сессию и возвращает администратора и пользователя на публичный сайт', async (context) => {

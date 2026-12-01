@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Send } from 'lucide-react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
@@ -35,6 +35,9 @@ export default function LoginPage() {
   const [checkingSession, setCheckingSession] = useState(true);
   const [error, setError] = useState('');
   const [isInsideMax, setIsInsideMax] = useState<boolean | null>(null);
+  const telegramDialog = useRef<HTMLDialogElement>(null);
+  const [telegramLinkCopied, setTelegramLinkCopied] = useState(false);
+  const [telegramManualLink, setTelegramManualLink] = useState('');
   const isLocalDevelopment = process.env.NODE_ENV !== 'production';
 
   useEffect(() => {
@@ -102,6 +105,28 @@ export default function LoginPage() {
     }
   };
 
+  const showTelegramHelp = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    const dialog = telegramDialog.current;
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+      || !window.matchMedia('(pointer: coarse), (max-width: 639px)').matches || !dialog?.showModal) return;
+    event.preventDefault();
+    setTelegramLinkCopied(false);
+    setTelegramManualLink('');
+    dialog.showModal();
+  };
+
+  const copyLoginLink = async () => {
+    const link = new URL('/login', window.location.origin).href;
+    try {
+      await navigator.clipboard.writeText(link);
+      setTelegramManualLink('');
+      setTelegramLinkCopied(true);
+    } catch {
+      setTelegramLinkCopied(false);
+      setTelegramManualLink(link);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-white flex flex-col items-center justify-between p-4 sm:p-6 overflow-hidden relative font-sans">
       <div className="pt-2 flex items-center w-full">
@@ -163,12 +188,47 @@ export default function LoginPage() {
 
         <a
           href="/api/auth/telegram/start"
-          aria-disabled={checkingSession}
+          onClick={showTelegramHelp}
           className="w-full bg-[#229ED9] text-white border-2 border-black py-4 px-2 text-xs sm:text-sm font-black uppercase tracking-wider hover:brightness-95 active:scale-[0.98] transition-all flex items-center justify-center gap-2 text-center"
         >
           <Send size={18} className="shrink-0" />
           <span>Войти через Telegram</span>
         </a>
+        <a
+          href="/api/auth/telegram/start?manual=1"
+          className="block text-center text-xs text-zinc-600 underline"
+        >
+          Не открывается Telegram?
+        </a>
+        <dialog
+          ref={telegramDialog}
+          aria-labelledby="telegram-login-title"
+          className="m-auto w-[calc(100%-2rem)] max-w-sm border-2 border-black bg-white p-6 text-black shadow-[4px_4px_0_#000] backdrop:bg-black/50"
+        >
+          <h2 id="telegram-login-title" className="text-lg font-black">Вход через Telegram</h2>
+          <p className="mt-3 text-sm leading-relaxed text-zinc-700">
+            Если вход не открывается в Яндекс Браузере или внутри Telegram, скопируйте ссылку и откройте её в Google Chrome. Если Telegram у вас работает через VPN, оставьте его включённым.
+          </p>
+          <button type="button" onClick={copyLoginLink} className="mt-4 w-full border border-black bg-white px-3 py-3 text-sm font-bold">
+            Скопировать ссылку
+          </button>
+          {telegramManualLink && (
+            <input
+              aria-label="Ссылка для открытия в Chrome"
+              readOnly
+              value={telegramManualLink}
+              onFocus={(event) => event.currentTarget.select()}
+              className="mt-2 w-full border border-zinc-500 p-2 text-sm"
+            />
+          )}
+          {telegramLinkCopied && <p role="status" className="mt-2 text-sm">Ссылка скопирована</p>}
+          <a href="/api/auth/telegram/start" className="mt-3 block border border-black bg-[#229ED9] px-3 py-3 text-center text-sm font-bold text-white">
+            Продолжить в этом браузере
+          </a>
+          <button type="button" onClick={() => telegramDialog.current?.close()} className="mt-3 block w-full py-2 text-center text-sm underline">
+            Закрыть
+          </button>
+        </dialog>
 
         {isLocalDevelopment && (
           <>
