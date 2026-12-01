@@ -17,6 +17,7 @@ export default function DashboardPage() {
   const [leads, setLeads] = useState<any[]>([]);
   const [theme, setTheme] = useState<ApplicationThemeId | null>(isApplicationThemeId(user?.applicationTheme) ? user.applicationTheme : null);
   const presentation = themePresentation(theme);
+  const showCityFilter = theme !== 'news';
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
@@ -96,17 +97,17 @@ export default function DashboardPage() {
     }
   };
 
-  // Extract unique categories and cities from available leads
+  // Рубрики и города берутся из загруженных карточек.
   const availableCategories = Array.from(new Set(leads.map(l => l.category?.name))).filter(Boolean);
-  const availableCities = Array.from(new Set(leads.flatMap(lead => {
+  const availableCities = showCityFilter ? Array.from(new Set(leads.flatMap(lead => {
     const city = knownLeadCity(lead.city);
     return city ? [city] : [];
-  }))).sort((left, right) => left.localeCompare(right, 'ru'));
+  }))).sort((left, right) => left.localeCompare(right, 'ru')) : [];
 
   const query = searchQuery.trim().toLowerCase();
   const filteredLeads = leads.filter(l => {
     const matchesCat = activeCategory === 'all' || l.category?.name === activeCategory;
-    const matchesCity = activeCity === 'all' || knownLeadCity(l.city) === activeCity;
+    const matchesCity = !showCityFilter || activeCity === 'all' || knownLeadCity(l.city) === activeCity;
     const matchesSearch = !query || [l.title, l.rawText, l.city].some(value =>
       typeof value === 'string' && value.toLowerCase().includes(query),
     );
@@ -158,40 +159,41 @@ export default function DashboardPage() {
             </div>
           </div>
           
-          {/* Cities Dropdown */}
-          <div className="w-full sm:w-48 shrink-0 relative">
-            <button 
-              onClick={() => setCityOpen(!cityOpen)}
-              className="w-full bg-white border border-black px-3 py-2 text-xs font-black uppercase text-left flex justify-between items-center focus:outline-none"
-            >
-              <span className="truncate pr-2">{activeCity === 'all' ? 'ВСЕ ГОРОДА' : activeCity.toUpperCase()}</span>
-              <svg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='black' className="w-4 h-4 shrink-0">
-                <path strokeLinecap='round' strokeLinejoin='round' strokeWidth='2' d={cityOpen ? 'M5 15l7-7 7 7' : 'M19 9l-7 7-7-7'}></path>
-              </svg>
-            </button>
-            {cityOpen && (
-              <>
-                <div className="fixed inset-0 z-40" onClick={() => setCityOpen(false)} />
-                <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-black shadow-[4px_4px_0_0_#000] z-50 max-h-[40vh] sm:max-h-64 overflow-y-auto">
-                  <button 
-                    onClick={() => { setActiveCity('all'); setCityOpen(false); }}
-                    className={`w-full text-left px-3 py-3 sm:py-2 text-xs font-black uppercase transition-colors ${activeCity === 'all' ? 'bg-black text-white' : 'hover:bg-accent'}`}
-                  >
-                    ВСЕ ГОРОДА
-                  </button>
-                  {availableCities.map((city: string) => (
-                    <button 
-                      key={city}
-                      onClick={() => { setActiveCity(city); setCityOpen(false); }}
-                      className={`w-full text-left px-3 py-3 sm:py-2 text-xs font-black uppercase transition-colors border-t border-gray-100 ${activeCity === city ? 'bg-black text-white' : 'hover:bg-accent'}`}
+          {showCityFilter && (
+            <div className="w-full sm:w-48 shrink-0 relative">
+              <button
+                onClick={() => setCityOpen(!cityOpen)}
+                className="w-full bg-white border border-black px-3 py-2 text-xs font-black uppercase text-left flex justify-between items-center focus:outline-none"
+              >
+                <span className="truncate pr-2">{activeCity === 'all' ? 'ВСЕ ГОРОДА' : activeCity.toUpperCase()}</span>
+                <svg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='black' className="w-4 h-4 shrink-0">
+                  <path strokeLinecap='round' strokeLinejoin='round' strokeWidth='2' d={cityOpen ? 'M5 15l7-7 7 7' : 'M19 9l-7 7-7-7'}></path>
+                </svg>
+              </button>
+              {cityOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setCityOpen(false)} />
+                  <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-black shadow-[4px_4px_0_0_#000] z-50 max-h-[40vh] sm:max-h-64 overflow-y-auto">
+                    <button
+                      onClick={() => { setActiveCity('all'); setCityOpen(false); }}
+                      className={`w-full text-left px-3 py-3 sm:py-2 text-xs font-black uppercase transition-colors ${activeCity === 'all' ? 'bg-black text-white' : 'hover:bg-accent'}`}
                     >
-                      {city.toUpperCase()}
+                      ВСЕ ГОРОДА
                     </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
+                    {availableCities.map((city: string) => (
+                      <button
+                        key={city}
+                        onClick={() => { setActiveCity(city); setCityOpen(false); }}
+                        className={`w-full text-left px-3 py-3 sm:py-2 text-xs font-black uppercase transition-colors border-t border-gray-100 ${activeCity === city ? 'bg-black text-white' : 'hover:bg-accent'}`}
+                      >
+                        {city.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -223,7 +225,7 @@ export default function DashboardPage() {
         {modal.show && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 px-4 backdrop-blur-sm">
             <div className="bg-white border-[3px] border-black p-6 w-full max-w-sm relative shadow-[8px_8px_0_0_#000]">
-              <button 
+              <button
                 onClick={() => setModal({show: false, type: null, msg: ''})}
                 className="absolute top-2 right-2 text-black font-black text-xl hover:text-accent"
               >
@@ -238,7 +240,7 @@ export default function DashboardPage() {
                 {modal.msg}
               </p>
               
-              <button 
+              <button
                 onClick={() => {
                   if (modal.type === 'success') {
                     router.push('/my-leads');

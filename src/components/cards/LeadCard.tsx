@@ -247,7 +247,7 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onN
             aria-label={onNewsRemoved ? 'Убрать из сохранённых' : 'Сохранить новость'}
             aria-pressed={onNewsRemoved ? undefined : isNewsSaved}
             className="inline-flex min-h-11 items-center gap-2 border border-black bg-white px-3.5 text-xs font-bold text-black
-              shadow-[4px_4px_0_#000,-4px_4px_0_#000] enabled:hover:bg-accent/10
+              shadow-[4px_4px_0_#000] enabled:hover:bg-accent/10
               enabled:active:translate-y-1 enabled:active:shadow-none
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[5px] focus-visible:outline-black
               motion-safe:transition-[background-color,box-shadow,transform] motion-safe:duration-150 disabled:opacity-60"

@@ -68,7 +68,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <div className="min-h-screen bg-[#efefef] text-black pb-24 relative">
       <header className="sticky top-0 z-40 bg-white border-b border-black px-4 py-4 sm:px-6 flex justify-between items-center gap-2">
-        <Logo size="md" className="max-w-[75%]" />
+        <Logo size="md" layout="header" className="max-w-[75%]" />
         {user.monetizationEnabled !== false && (
           <div className="flex items-center gap-1.5 bg-white px-2 py-1.5 sm:gap-2 sm:px-3 border border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
             <Wallet size={16} className="text-black" />
