@@ -7,7 +7,7 @@ import * as leadLocation from '../src/lib/lead-location.ts';
 import * as contacts from '../src/lib/redact-contact.ts';
 
 const settings = loadTs('src/lib/telegram-publishing-settings.ts', { '@/lib/application-theme': themes });
-const { sendTelegramPublication, telegramPublicationMessage } = loadTs('src/lib/telegram-bot-publishing.ts', {
+const { checkTelegramPublicationAccess, sendTelegramPublication, telegramPublicationMessage, TelegramPublishError } = loadTs('src/lib/telegram-bot-publishing.ts', {
   'server-only': {},
   '@/lib/lead-content': leadContent,
   '@/lib/lead-location': leadLocation,
@@ -65,4 +65,63 @@ test('Telegram отправляет сообщение в указанный ч�
     assert.ok(!error.message.includes(token));
     return error.retryAfterSeconds === null;
   });
+});
+
+test('проверка Telegram читает права бота в канале и группе без отправки сообщения', async context => {
+  let chat = { title: 'Новости 24', type: 'channel' };
+  let member = { status: 'administrator', can_post_messages: true };
+  const fetchMock = context.mock.method(globalThis, 'fetch', async (url, options) => {
+    const method = new URL(url).pathname.split('/').at(-1);
+    const request = JSON.parse(options.body);
+    if (method === 'getMe') return Response.json({ ok: true, result: { id: 123, username: 'smart_leads_bot' } });
+    assert.equal(request.chat_id, chatId);
+    if (method === 'getChat') return Response.json({ ok: true, result: chat });
+    assert.equal(method, 'getChatMember');
+    assert.equal(request.user_id, 123);
+    return Response.json({ ok: true, result: member });
+  });
+
+  assert.deepEqual(await checkTelegramPublicationAccess(token, chatId), { botUsername: 'smart_leads_bot', chatTitle: 'Новости 24' });
+  assert.equal(fetchMock.mock.callCount(), 3);
+  member = { status: 'administrator', can_post_messages: false };
+  await assert.rejects(checkTelegramPublicationAccess(token, chatId), /право публикации в канале/);
+  chat = { title: 'Обсуждения', type: 'supergroup', permissions: { can_send_messages: true } };
+  member = { status: 'member' };
+  assert.equal((await checkTelegramPublicationAccess(token, chatId)).chatTitle, 'Обсуждения');
+  member = { status: 'restricted', is_member: false, can_send_messages: true };
+  await assert.rejects(checkTelegramPublicationAccess(token, chatId), /право отправлять сообщения в группе/);
+
+  fetchMock.mock.mockImplementation(async () => Response.json({ ok: false, description: token }, { status: 401 }));
+  await assert.rejects(checkTelegramPublicationAccess(token, chatId), error => /BotFather/.test(error.message) && !error.message.includes(token));
+});
+
+test('ручные проверка и пробная отправка работают при выключенной автопубликации', async () => {
+  let sent = 0;
+  const { GET, POST } = loadTs('src/app/api/admin/telegram-publishing/route.ts', {
+    'next/server': { NextResponse: Response },
+    '@/lib/auth/admin-guard': { adminGuard: async () => null },
+    '@/lib/instance-config': { readTelegramPublishingConfig: async () => ({ token, chatId, enabled: false }) },
+    '@/lib/prisma': { prisma: { telegramDelivery: { findFirst: async () => null } } },
+    '@/lib/same-app-origin': { isSameAppOrigin: () => true },
+    '@/lib/telegram-publishing-settings': settings,
+    '@/lib/telegram-bot-publishing': {
+      TelegramPublishError,
+      checkTelegramPublicationAccess: async () => ({ botUsername: 'smart_leads_bot', chatTitle: 'Новости 24' }),
+      sendTelegramPublication: async (actualToken, actualChatId, message) => {
+        sent++;
+        assert.equal(actualToken, token);
+        assert.equal(actualChatId, chatId);
+        assert.match(message, /пробное сообщение/);
+      },
+    },
+  });
+
+  const diagnostics = await (await GET()).json();
+  assert.equal(diagnostics.enabled, false);
+  assert.equal(diagnostics.connection.ok, true);
+  assert.match(diagnostics.connection.message, /Новости 24/);
+  assert.equal(diagnostics.last, null);
+  assert.equal(sent, 0);
+  assert.deepEqual(await (await POST(new Request(origin))).json(), { ok: true });
+  assert.equal(sent, 1);
 });

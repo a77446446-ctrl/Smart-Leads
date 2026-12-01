@@ -3,7 +3,7 @@ import { adminGuard } from '@/lib/auth/admin-guard';
 import { readTelegramPublishingConfig } from '@/lib/instance-config';
 import { prisma } from '@/lib/prisma';
 import { isSameAppOrigin } from '@/lib/same-app-origin';
-import { sendTelegramPublication, TelegramPublishError } from '@/lib/telegram-bot-publishing';
+import { checkTelegramPublicationAccess, sendTelegramPublication, TelegramPublishError } from '@/lib/telegram-bot-publishing';
 import { isTelegramBotToken, isTelegramGroupId } from '@/lib/telegram-publishing-settings';
 
 export const runtime = 'nodejs';
@@ -19,7 +19,17 @@ export async function GET() {
       where: { chatId: config.chatId }, orderBy: { updatedAt: 'desc' },
       select: { status: true, lastError: true, updatedAt: true },
     }) : null;
-    return NextResponse.json({ last }, { headers: { 'Cache-Control': 'no-store' } });
+    let connection: { ok: boolean; message: string };
+    try {
+      const { botUsername, chatTitle } = await checkTelegramPublicationAccess(config.token, config.chatId);
+      connection = { ok: true, message: `Бот @${botUsername} может публиковать в «${chatTitle}».` };
+    } catch (error) {
+      connection = {
+        ok: false,
+        message: error instanceof TelegramPublishError ? error.message : 'Не удалось проверить подключение к Telegram.',
+      };
+    }
+    return NextResponse.json({ enabled: config.enabled, connection, last }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return NextResponse.json({ error: 'Не удалось прочитать состояние публикаций.' }, { status: 503 });
   }

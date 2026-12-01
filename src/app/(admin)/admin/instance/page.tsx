@@ -6,6 +6,37 @@ import { APPLICATION_THEMES } from '@/lib/application-theme';
 type Field = { value: string; configured: boolean };
 type Snapshot = Record<string, Field>;
 type Definition = { key: string; label: string; hint: string; secret?: boolean; inactiveForSelfEmployed?: boolean };
+type Feedback = { ok: boolean; message: string };
+type TelegramDeliveryState = {
+  enabled: boolean;
+  connection: Feedback;
+  last: { status: string; lastError: string | null; updatedAt: string } | null;
+};
+
+function valueToSave(key: string, value: string) {
+  return value.trim() || (key === 'LEGAL_OPERATOR_TYPE' ? 'SOLE_PROPRIETOR' : '');
+}
+
+function hasFieldChanges(field: Definition, saved: Field | undefined, draft: string) {
+  if (!saved) return false;
+  const value = valueToSave(field.key, draft);
+  if (field.secret) return Boolean(value);
+  if (field.key === 'TELEGRAM_PUBLISH_THEMES') {
+    return value.split(',').sort().join(',') !== saved.value.split(',').sort().join(',');
+  }
+  const savedValue = saved.value.trim() || (field.key === 'TELEGRAM_PUBLISH_ENABLED' ? 'false' : '');
+  return value !== savedValue;
+}
+
+function describeLastDelivery(last: TelegramDeliveryState['last']) {
+  if (!last) return 'Отправленных лидов пока нет.';
+  if (last.lastError) return `При последней попытке отправки лида возникла ошибка. ${last.lastError}`;
+  if (last.status === 'SENT') {
+    const time = new Date(last.updatedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' });
+    return `Последний лид отправлен ${time} МСК.`;
+  }
+  return last.status === 'SENDING' ? 'Лид отправляется…' : 'Отправка лида пока не подтверждена.';
+}
 
 const groups: Array<{ title: string; description: string; fields: Definition[] }> = [
   {
@@ -29,7 +60,7 @@ const groups: Array<{ title: string; description: string; fields: Definition[] }
       { key: 'TELEGRAM_BOT_TOKEN', label: 'Токен бота Telegram', hint: 'Токен Bot API из BotFather. Сохраните его перед пробной отправкой.', secret: true },
       { key: 'TELEGRAM_PUBLISH_CHAT_ID', label: 'ID группы или канала', hint: 'Вставьте отрицательное число. Например, для ссылки t.me/c/1234567890/42 ID будет -1001234567890.' },
       { key: 'TELEGRAM_PUBLISH_THEMES', label: 'Темы для публикации', hint: 'Если ничего не выбрано, публикуются все темы.' },
-      { key: 'TELEGRAM_PUBLISH_ENABLED', label: 'Автопубликация', hint: 'Сохраните токен и ID чата, отправьте пробное сообщение, затем включите автопубликацию.' },
+      { key: 'TELEGRAM_PUBLISH_ENABLED', label: 'Автопубликация', hint: 'Сохраните токен и ID чата. Когда пробное сообщение появится в Telegram, выберите «Включена» и нажмите «Сохранить».' },
     ],
   },
   {
@@ -62,7 +93,9 @@ export default function InstancePage() {
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [deliveryStatus, setDeliveryStatus] = useState('');
+  const [telegramTest, setTelegramTest] = useState<Feedback | null>(null);
+  const [deliveryStatus, setDeliveryStatus] = useState<TelegramDeliveryState | null>(null);
+  const [deliveryError, setDeliveryError] = useState('');
   const isSelfEmployed = draft.LEGAL_OPERATOR_TYPE === 'SELF_EMPLOYED';
 
   useEffect(() => {
@@ -77,42 +110,55 @@ export default function InstancePage() {
   }, []);
 
   async function checkTelegramDelivery() {
+    setBusy('telegram-check');
+    setDeliveryStatus(null);
+    setDeliveryError('');
     try {
-      const response = await fetch('/api/admin/telegram-publishing', { cache: 'no-store' });
-      const data = await response.json() as { last?: { status: string; lastError: string | null; updatedAt: string }; error?: string };
-      if (!response.ok) throw new Error(data.error || 'Не удалось прочитать состояние публикаций.');
-      const last = data.last;
-      setDeliveryStatus(last ? last.lastError || (last.status === 'SENT'
-        ? `Последняя отправка: ${new Date(last.updatedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК`
-        : 'Лид отправляется…') : 'Отправленных лидов пока нет.');
+      const response = await fetch('/api/admin/telegram-publishing', { cache: 'no-store' }).catch(() => null);
+      const data = await response?.json().catch(() => null) as (TelegramDeliveryState & { error?: string }) | null | undefined;
+      if (!response?.ok || !data?.connection) throw new Error(data?.error || 'Не удалось проверить состояние публикаций.');
+      setDeliveryStatus(data);
     } catch (cause) {
-      setDeliveryStatus(cause instanceof Error ? cause.message : 'Не удалось прочитать состояние публикаций.');
+      setDeliveryError(cause instanceof Error ? cause.message : 'Не удалось проверить состояние публикаций.');
+    } finally {
+      setBusy('');
     }
   }
 
   async function testTelegramDelivery() {
-    setBusy('telegram-test'); setError(''); setMessage('');
+    setBusy('telegram-test');
+    setTelegramTest(null);
     try {
-      const response = await fetch('/api/admin/telegram-publishing', { method: 'POST' });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Не удалось отправить пробное сообщение.');
-      setMessage('Пробное сообщение отправлено в Telegram.');
+      const response = await fetch('/api/admin/telegram-publishing', { method: 'POST' }).catch(() => null);
+      const data = await response?.json().catch(() => null);
+      if (!response?.ok || data?.ok !== true) throw new Error(data?.error || 'Не удалось отправить пробное сообщение.');
+      setTelegramTest({ ok: true, message: 'Telegram подтвердил отправку пробного сообщения. Проверьте ваш канал или группу.' });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Не удалось отправить пробное сообщение.');
-    } finally { setBusy(''); }
+      setTelegramTest({ ok: false, message: cause instanceof Error ? cause.message : 'Не удалось отправить пробное сообщение.' });
+    } finally {
+      setBusy('');
+    }
   }
 
   async function save(key: string, clear = false) {
+    const submittedDraft = draft[key] || '';
     setBusy(key); setError(''); setMessage('');
     try {
       const response = await fetch('/api/admin/instance-config', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ field: key, value: clear ? '' : draft[key] || (key === 'LEGAL_OPERATOR_TYPE' ? 'SOLE_PROPRIETOR' : '') }),
+        body: JSON.stringify({ field: key, value: clear ? '' : valueToSave(key, submittedDraft) }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Не удалось сохранить');
       setSnapshot(data as Snapshot);
-      setDraft(previous => ({ ...previous, [key]: (data as Snapshot)[key]?.value || '' }));
+      setDraft(previous => (previous[key] || '') === submittedDraft
+        ? { ...previous, [key]: (data as Snapshot)[key]?.value || '' }
+        : previous);
+      if (key === 'TELEGRAM_BOT_TOKEN' || key === 'TELEGRAM_PUBLISH_CHAT_ID') setTelegramTest(null);
+      if (key === 'TELEGRAM_BOT_TOKEN' || key.startsWith('TELEGRAM_PUBLISH_')) {
+        setDeliveryStatus(null);
+        setDeliveryError('');
+      }
       setMessage(clear ? 'Настройка удалена.' : 'Настройка сохранена.');
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Ошибка сохранения'); }
     finally { setBusy(''); }
@@ -171,7 +217,7 @@ export default function InstancePage() {
             <p className="mt-1 text-xs text-zinc-400">{inactive ? 'Поле доступно для ИП и организаций.' : field.hint}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {control}
-              <button type="button" disabled={inactive || Boolean(busy) || !snapshot[field.key] || (field.secret && !draft[field.key])} onClick={() => save(field.key)} className="rounded-lg bg-accent px-5 py-3 font-bold text-black disabled:opacity-40">Сохранить</button>
+              <button type="button" disabled={inactive || Boolean(busy) || !hasFieldChanges(field, snapshot[field.key], value)} onClick={() => save(field.key)} className="rounded-lg bg-accent px-5 py-3 font-bold text-black disabled:opacity-40">Сохранить</button>
               {field.secret && snapshot[field.key]?.configured && <button type="button" disabled={Boolean(busy)} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 px-3 py-3 text-sm">Удалить</button>}
             </div>
             {field.secret && <p className="mt-2 text-xs text-zinc-400">{snapshot[field.key]?.configured ? 'Секрет настроен' : 'Секрет не настроен'}</p>}
@@ -181,10 +227,17 @@ export default function InstancePage() {
       {group.title === 'MAX' && <button type="button" disabled={Boolean(busy)} onClick={connectMaxWebhook} className="mt-6 rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">Подключить webhook MAX</button>}
       {group.title === 'Telegram · Публикация лидов' && <div className="mt-6 space-y-3">
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={Boolean(busy) || !snapshot.TELEGRAM_BOT_TOKEN?.configured || !snapshot.TELEGRAM_PUBLISH_CHAT_ID?.configured} onClick={testTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">Отправить пробное сообщение</button>
-          <button type="button" onClick={checkTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold">Проверить состояние</button>
+          <button type="button" disabled={Boolean(busy) || !snapshot.TELEGRAM_BOT_TOKEN?.configured || !snapshot.TELEGRAM_PUBLISH_CHAT_ID?.configured} onClick={testTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">{busy === 'telegram-test' ? 'Отправляем…' : 'Отправить пробное сообщение'}</button>
+          <button type="button" disabled={Boolean(busy)} onClick={checkTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">{busy === 'telegram-check' ? 'Проверяем…' : 'Проверить состояние'}</button>
         </div>
-        {deliveryStatus && <p role="status" className="text-sm text-zinc-300">{deliveryStatus}</p>}
+        <div role="status" className="space-y-1 text-sm text-zinc-300">
+          {telegramTest && <p className={telegramTest.ok ? 'text-green-300' : 'text-red-300'}>{telegramTest.message}</p>}
+          {deliveryError && <p className="text-red-300">{deliveryError}</p>}
+          {deliveryStatus && <>
+            <p className={deliveryStatus.connection.ok ? 'text-green-300' : 'text-red-300'}>{deliveryStatus.connection.message}</p>
+            <p>{deliveryStatus.enabled ? 'Автопубликация включена.' : 'Автопубликация выключена.'} {describeLastDelivery(deliveryStatus.last)}</p>
+          </>}
+        </div>
       </div>}
     </section>)}
   </main>;
