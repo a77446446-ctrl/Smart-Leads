@@ -6,6 +6,21 @@ export function hasVacancyIntent(text: string): boolean {
   return VACANCY.test(text);
 }
 
+/** Учитываем действие, которое автор предлагает читателю. */
+export function themedSpamReason(text: string, theme: string, stopWords: string): string | null {
+  const normalized = text.toLowerCase().replace(/ё/g, 'е');
+  const stop = stopWords.split(/[,;\n]/).map(word => word.trim().toLowerCase().replace(/ё/g, 'е'))
+    .find(word => word && normalized.includes(word));
+  if (stop) return 'Стоп-фраза администратора «' + stop.slice(0, 100) + '»';
+  if (theme === 'news') return null;
+  if (/^(?:закажите|купите|прода[её]м|предлагаем)\s+(?:платное\s+)?(?:размещение рекламы|рекламн(?:ое место|ый пост)|накрутку подписчиков)/imu.test(normalized)
+    || /(?:купить рекламу|по вопросам размещения рекламы)\s*[:—–-]/iu.test(normalized)) return 'Предложение рекламного размещения или накрутки';
+  if (theme === 'jobs' && /(?:внесите|переведите|оплатите)\s+(?:залог|депозит|доступ)\s+(?:до собеседования|за отклик|для отклика|к (?:базе )?вакансиям)/iu.test(normalized)) {
+    return 'Запрошена оплата за доступ к вакансии или собеседованию';
+  }
+  return null;
+}
+
 /** Стоп-фразы администратора сохраняются; название профессии само по себе не спам. */
 export function detectLeadSpam(text: string, customWords = ''): boolean {
   const lower = text.normalize('NFKC').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');

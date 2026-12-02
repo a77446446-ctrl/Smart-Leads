@@ -62,6 +62,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
       const sourceIdentity = sourcePublication ? publishedAt.toISOString() + '\n' + body : original;
       const previousFingerprint = buildParserMessageFingerprint(chatUrl, message.id, sourceIdentity);
       const fingerprint = publicAccess ? buildParserMessageFingerprint(chatUrl + '\nпубликация:' + theme, message.id, sourceIdentity) : previousFingerprint;
+      const spamFingerprint = buildParserMessageFingerprint(chatUrl + '\nспам:' + theme, message.id, original);
       const legacyContentFingerprint = buildLeadContentFingerprint({ rawText: original });
       const normalizedBody = newsText !== null ? newsText : cleanLeadText(original);
       const publicationCanonical = canonicalPublicationText(normalizedBody || original);
@@ -80,11 +81,13 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
       let existing = await prisma.lead.findFirst({
         where: {
           ...(publicAccess ? { accessMode: 'PUBLIC', publicationTheme: theme } : { accessMode: 'CONTACT' }),
+          AND: [{ OR: [{ moderationReason: null }, ...(!parseAll ? [{ fingerprint: spamFingerprint }] : [])] }],
           OR: [{ fingerprint }, { contentFingerprint }, ...(publicAccess ? [{ fingerprint: previousFingerprint }] : []),
+            ...(!parseAll ? [{ fingerprint: spamFingerprint }] : []),
             ...(sourcePublication ? [{ contentFingerprint: legacyContentFingerprint, sourceChat: chatUrl }] : [{ rawText: original, sourceChat: chatUrl }])],
         },
         select: {
-          id: true, rawText: true, sourceChat: true, expiresAt: true, sourceEngagement: true,
+          id: true, rawText: true, sourceChat: true, expiresAt: true, sourceEngagement: true, moderationReason: true,
           category: { select: { capturePhotos: true, captureVideos: true } },
         },
       });
@@ -97,6 +100,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
         const recentCandidates = await prisma.lead.findMany({
           where: {
             accessMode: 'PUBLIC',
+            moderationReason: null,
             publicationTheme: theme,
             deletedAt: null,
             OR: [
@@ -107,7 +111,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
           orderBy: { createdAt: 'desc' },
           take: 80,
           select: {
-            id: true, rawText: true, sourceChat: true, expiresAt: true, sourceEngagement: true,
+            id: true, rawText: true, sourceChat: true, expiresAt: true, sourceEngagement: true, moderationReason: true,
             category: { select: { capturePhotos: true, captureVideos: true } },
           },
         });
@@ -118,6 +122,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
       }
 
       if (existing) {
+        if (existing.moderationReason) return false;
         if (existing.sourceChat !== chatUrl || (existing.expiresAt && existing.expiresAt.getTime() <= Date.now())) return false;
         const updateData: Prisma.LeadUpdateInput = {};
         if (original.length > existing.rawText.length && (matchedByEdit || areEquivalentPublications(normalizedBody || original, existing.rawText))) {
@@ -155,21 +160,25 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
       }
 
       const match = classifyLeadCategory(body, rules, true);
-      if (!parseAll && !match.matched && !analyzer?.enabled) {
+      let spamReason = parseAll ? null : analyzer?.localSpamReason?.(body) ?? null;
+      if (!parseAll && !spamReason && !match.matched && !analyzer?.enabled) {
         log(logs, 'Тематический отбор: нет подходящей активной категории по словам');
         // Отказ по текущим правилам не запоминается навсегда: администратор может исправить слова.
         return false;
       }
-      if (!parseAll && !publicAccess) {
-        const contactText = removeSourceChatLinks(original, chatUrl);
-        if (original.length <= 15 || original.length >= 2000 || !hasActionableLeadContact(contactText) || hasOnlyExpiredLeadDates(original)) return false;
-      }
       let metadata: Awaited<ReturnType<typeof aiService.processLead>> | null = null;
-      try { metadata = await (analyzer?.processLead ?? aiService.processLead)(body, parseAll); }
-      catch (error) {
-        log(logs, 'Анализ метаданных недоступен: ' + safeParserError(error));
+      if (!spamReason) {
+        try { metadata = await (analyzer?.processLead ?? aiService.processLead)(body, parseAll); }
+        catch (error) {
+          log(logs, 'Анализ метаданных недоступен: ' + safeParserError(error));
+        }
+        if (!parseAll && metadata?.isSpam) spamReason = metadata.spamReason || 'ИИ распознал спам или рекламу';
       }
-      if (!parseAll && (!metadata || metadata.isSpam || metadata.score < 30)) return false;
+      if (!parseAll && !spamReason) {
+        if (!metadata || metadata.score < 30) return false;
+        if (!publicAccess && (original.length <= 15 || original.length >= 2000
+          || !hasActionableLeadContact(removeSourceChatLinks(original, chatUrl)) || hasOnlyExpiredLeadDates(original))) return false;
+      }
       const usedModel = metadata?.analyzedByAi === true;
       const needsStrongFallback = (analyzer?.requested || analyzer?.enabled) && !usedModel;
       const localMatch = match.matched && (!needsStrongFallback || match.strongHeadlineMatch);
@@ -177,7 +186,7 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
       const categoryMatched = usedModel ? metadata.categoryMatched : localMatch;
       let category = rules.find(item => item.slug === categorySlug && categoryMatched);
       const usedFallback = !category;
-      if (!parseAll && !category) return false;
+      if (!parseAll && !category && !spamReason) return false;
       if (!category) {
         // Режим «Всё» сохраняет несовпавшие сообщения в общую рубрику текущей темы, даже если она выключена для отбора.
         const otherSlug = buildOtherCategorySlug(theme);
@@ -203,6 +212,14 @@ export async function selectMessageProcessor(legacy: MessageProcessor, analyzer?
         expiresAt: publicAccess ? publicationExpiresAt(category.ttlMinutes) : null,
         score: publicAccess || parseAll ? 100 : Math.min(100, Math.max(0, metadata?.score || 50)), status: 'NEW',
       };
+      if (spamReason) {
+        await prisma.lead.create({ data: {
+          ...data, status: 'SPAM', score: 0, price: 0, moderationReason: spamReason,
+          fingerprint: spamFingerprint, contentFingerprint: null, sourceEngagement: undefined,
+        } });
+        log(logs, 'В «Спам»: ' + spamReason);
+        return false;
+      }
       let lead: { id: string };
       if (publicAccess) {
         // Новость не попадает в прежнюю очередь платных анонсов «забрать контакт».

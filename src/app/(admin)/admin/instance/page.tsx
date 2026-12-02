@@ -101,7 +101,10 @@ export default function InstancePage() {
   const [snapshot, setSnapshot] = useState<Snapshot>({});
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState('');
-  const [message, setMessage] = useState('');
+  const [clearing, setClearing] = useState(false);
+  const [fieldFeedback, setFieldFeedback] = useState<(Feedback & { key: string }) | null>(null);
+  const [maxCredentialsRevision, setMaxCredentialsRevision] = useState(0);
+  const [maxPublicationBusy, setMaxPublicationBusy] = useState(false);
   const [error, setError] = useState('');
   const [telegramTest, setTelegramTest] = useState<Feedback | null>(null);
   const [deliveryStatus, setDeliveryStatus] = useState<TelegramDeliveryState | null>(null);
@@ -152,7 +155,9 @@ export default function InstancePage() {
 
   async function save(key: string, clear = false) {
     const submittedDraft = draft[key] || '';
-    setBusy(key); setError(''); setMessage('');
+    setBusy(key);
+    setClearing(clear);
+    setFieldFeedback(null);
     try {
       const response = await fetch('/api/admin/instance-config', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -169,16 +174,20 @@ export default function InstancePage() {
         setDeliveryStatus(null);
         setDeliveryError('');
       }
-      setMessage(clear ? 'Настройка удалена.' : 'Настройка сохранена.');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Ошибка сохранения'); }
-    finally { setBusy(''); }
+      if (key === 'MAX_BOT_TOKEN' || key === 'MAX_WEBHOOK_SECRET') setMaxCredentialsRevision(previous => previous + 1);
+      setFieldFeedback({ key, ok: true, message: clear ? 'Настройка удалена.' : 'Настройка сохранена.' });
+    } catch (cause) {
+      setFieldFeedback({ key, ok: false, message: cause instanceof Error ? cause.message : 'Ошибка сохранения' });
+    } finally {
+      setBusy('');
+      setClearing(false);
+    }
   }
 
   return <main className="mx-auto max-w-4xl pb-16">
     <h1 className="text-3xl font-black">Интеграции и реквизиты</h1>
     <p className="mt-3 text-sm leading-relaxed text-zinc-400">Настройки этого экземпляра. Секреты хранятся зашифрованными и после сохранения больше не отображаются. Пустое поле секрета оставляет прежнее значение.</p>
     {error && <p role="alert" className="mt-5 rounded-lg border border-red-500 bg-red-950 p-4 text-red-100">{error}</p>}
-    {message && <p role="status" className="mt-5 rounded-lg border border-green-600 bg-green-950 p-4 text-green-100">{message}</p>}
     {groups.map(group => <section key={group.title} className="mt-8 rounded-xl border border-zinc-700 bg-zinc-900 p-5 sm:p-7">
       <h2 className="text-xl font-black">{group.title}</h2>
       <p className="mt-2 text-sm text-zinc-400">{group.description}</p>
@@ -196,7 +205,13 @@ export default function InstancePage() {
             : invalidStoredNickname ? 'В текущей настройке не найден корректный никнейм. Введите никнейм вашего бота и сохраните.' : '';
           const description = fieldMessage ? `${hintId} ${field.key}-message` : hintId;
           const selectedThemes = value.split(',').filter(Boolean);
-          const change = (next: string) => setDraft(previous => ({ ...previous, [field.key]: next }));
+          const saving = busy === field.key;
+          const fieldBusy = Boolean(busy) || (field.key.startsWith('MAX_') && maxPublicationBusy);
+          const feedback = fieldFeedback?.key === field.key ? fieldFeedback : null;
+          const change = (next: string) => {
+            setDraft(previous => ({ ...previous, [field.key]: next }));
+            setFieldFeedback(previous => previous?.key === field.key ? null : previous);
+          };
           const controlClass = 'min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white';
           const control = field.key === 'LEGAL_OPERATOR_TYPE' ? (
             <select id={field.key} aria-describedby={description} value={value || 'SOLE_PROPRIETOR'} onChange={event => change(event.target.value)} className={controlClass}>
@@ -228,15 +243,21 @@ export default function InstancePage() {
             <p id={hintId} className="mt-1 text-xs text-zinc-400">{inactive ? 'Поле доступно для ИП и организаций.' : field.hint}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {control}
-              <button type="button" disabled={inactive || Boolean(busy) || !hasFieldChanges(field, snapshot[field.key], value)} onClick={() => save(field.key)} className="rounded-lg bg-accent px-5 py-3 font-bold text-black disabled:opacity-40">Сохранить</button>
-              {field.secret && snapshot[field.key]?.configured && <button type="button" disabled={Boolean(busy)} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 px-3 py-3 text-sm">Удалить</button>}
+              <button type="button" disabled={inactive || fieldBusy || !hasFieldChanges(field, snapshot[field.key], value)} onClick={() => save(field.key)} className="rounded-lg bg-accent px-5 py-3 font-bold text-black disabled:opacity-40">{saving && !clearing ? 'Сохраняем…' : 'Сохранить'}</button>
+              {field.secret && snapshot[field.key]?.configured && <button type="button" disabled={fieldBusy} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 px-3 py-3 text-sm">{saving && clearing ? 'Удаляем…' : 'Удалить'}</button>}
             </div>
             {fieldMessage && <p id={`${field.key}-message`} className="mt-2 text-xs text-zinc-400">{fieldMessage}</p>}
-            {field.secret && <p className="mt-2 text-xs text-zinc-400">{snapshot[field.key]?.configured ? 'Секрет настроен' : 'Секрет не настроен'}</p>}
+            {(field.secret || saving || feedback) && <p role={feedback && !feedback.ok ? 'alert' : 'status'}
+              className={`mt-2 text-xs ${feedback ? feedback.ok ? 'text-green-300' : 'text-red-300' : 'text-zinc-400'}`}>
+              {saving ? (clearing ? 'Идёт удаление настройки…' : 'Идёт сохранение, подождите…')
+                : feedback?.message ?? (snapshot[field.key]?.configured ? 'Секрет настроен' : 'Секрет не настроен')}
+            </p>}
           </div>;
         })}
       </div>
-      {group.title === 'MAX' && <MaxPublicationSettings integrationBusy={Boolean(busy)} />}
+      {group.title === 'MAX' && <MaxPublicationSettings integrationBusy={busy.startsWith('MAX_')}
+        maxConfigured={Boolean(snapshot.MAX_BOT_TOKEN?.configured && snapshot.MAX_WEBHOOK_SECRET?.configured)}
+        credentialsRevision={maxCredentialsRevision} onBusyChange={setMaxPublicationBusy} />}
       {group.title === 'Telegram · Публикация лидов' && <div className="mt-6 space-y-3">
         <div className="flex flex-wrap gap-2">
           <div className="max-w-xs">

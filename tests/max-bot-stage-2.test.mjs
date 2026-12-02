@@ -97,6 +97,62 @@ test('два экрана сохраняют настройки категори
   assert.equal(writes, 2);
 });
 
+test('при групповом сохранении категории с разными каналами сохраняют их, параллельная правка остаётся в силе', async t => {
+  const { maxPublicationOf, saveMaxPublication } = loadTs('src/lib/admin-category-publication.ts', {});
+  const first = { id: 'sports', name: 'Спорт', showcaseEnabled: true, showcaseChatId: '-123', showcaseKind: 'PUBLIC' };
+  const second = { id: 'news', name: 'Разное', showcaseEnabled: true, showcaseChatId: '-456', showcaseKind: 'PUBLIC' };
+  const stored = new Map([[first.id, { ...first, plusKeywords: 'футбол' }], [second.id, { ...second, showcaseChatId: '-789' }]]);
+  const writes = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    if (init.method === 'POST') {
+      const category = JSON.parse(init.body);
+      writes.push(category.id);
+      stored.set(category.id, category);
+      return Response.json(category);
+    }
+    return Response.json([...stored.values()]);
+  });
+
+  const drafts = [first, second].map(category => ({ ...maxPublicationOf(category), showcaseKind: 'PRIVATE' }));
+  const saved = await saveMaxPublication(first, drafts[0]);
+  const conflict = await saveMaxPublication(second, drafts[1]);
+  await saveMaxPublication(first, drafts[0]);
+  assert.equal(saved.conflict, false);
+  assert.equal(saved.updated.showcaseChatId, '-123');
+  assert.equal(saved.updated.showcaseKind, 'PRIVATE');
+  assert.equal(saved.updated.plusKeywords, 'футбол');
+  assert.equal(conflict.conflict, true);
+  assert.equal(conflict.updated.showcaseChatId, '-789');
+  assert.equal(conflict.updated.showcaseKind, 'PUBLIC');
+  assert.deepEqual(writes, [first.id]);
+});
+
+test('проверка связи с MAX доступна администратору и диагностирует TLS и DNS без передачи токена', async t => {
+  let allowed = false;
+  const { GET } = loadTs('src/app/api/admin/integrations/max-connection/route.ts', {
+    'next/server': { NextResponse: Response },
+    '@/lib/auth/admin-guard': { adminGuard: async () => allowed ? null : new Response(null, { status: 403 }) },
+  });
+  const errors = ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT'];
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://platform-api2.max.ru/subscriptions');
+    assert.equal(init.headers, undefined);
+    assert.equal(init.body, undefined);
+    assert.equal(init.redirect, 'manual');
+    const code = errors.shift();
+    if (code) throw new TypeError('fetch failed', { cause: { code } });
+    return new Response('Ответ сервиса', { status: 401 });
+  });
+
+  assert.equal((await GET()).status, 403);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  allowed = true;
+  for (const kind of ['certificate', 'dns', 'timeout']) {
+    assert.deepEqual(await (await GET()).json(), { kind });
+  }
+  assert.deepEqual(await (await GET()).json(), { kind: 'response', status: 401 });
+});
+
 test('webhook MAX настраивается официальной подпиской и принимает события каналов', async () => {
   process.env.MAX_BOT_TOKEN = 'test-token';
   process.env.MAX_WEBHOOK_SECRET = 'test-secret';

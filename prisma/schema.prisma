@@ -161,6 +161,7 @@ model Lead {
   score         Int           @default(0)
   price         Int           @default(0)
   status        String        @default("NEW")
+  moderationReason String?
   createdAt     DateTime      @default(now())
   deletedAt     DateTime?
   purchases     Purchase[]

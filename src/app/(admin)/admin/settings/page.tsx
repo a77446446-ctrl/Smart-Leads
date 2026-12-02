@@ -1239,15 +1239,15 @@ export default function SettingsPage() {
                     setSettings({ ...settings, maks_spam_keywords: e.target.value });
                     setHasUnsavedChanges(true);
                   }}
-                  placeholder="накрутка, эскорт, ищу работу..." 
+                  placeholder="стоимость размещения, купить рекламу в нашем канале"
                   className={cn(inputClasses, "min-h-[60px] h-full py-2.5 resize-y rounded-lg disabled:opacity-50 disabled:cursor-not-allowed")}
                 />
               </div>
               <p className="text-[9px] text-zinc-500 ml-1 leading-relaxed font-bold mt-2 shrink-0">
-                <span id="spam-filter-help">{targetedChatsEnabled
-                  ? 'Применяется только к чатам в режиме «ЦЕЛЕВЫЕ». Вводите слова через запятую.'
-                  : targetChats === undefined ? 'Режимы чатов из поиска пока не загружены.'
-                  : 'Не применяется: нет чатов в режиме «ЦЕЛЕВЫЕ». Стоп-слова сохранены.'}</span>
+                <span id="spam-filter-help" className="normal-case tracking-normal">
+                  Введите слова или фразы через запятую. В целевых чатах выбранной темы совпадение отправляет пост в «Лиды → Спам» даже без ИИ. Используйте точные фразы, например «стоимость размещения». Слово «реклама» совпадёт и с новостью о рекламе. В режиме «Всё» проходят все новые посты.
+                  {!targetedChatsEnabled && (targetChats === undefined ? ' Загружаем режимы чатов.' : ' Сейчас целевых чатов нет. Список сохранён.')}
+                </span>
               </p>
             </div>
           </div>

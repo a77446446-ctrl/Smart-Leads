@@ -111,6 +111,36 @@ test('целевые отклоняют минус, отсутствие плю�
   }
 });
 
+test('режим «Всё» сохраняет пользовательский пост даже при вердикте ИИ о спаме во всех темах', async () => {
+  const { APPLICATION_THEMES } = await import('../src/lib/application-theme.ts');
+  const analyzer = { enabled: true, processLead: async () => ({
+    analyzedByAi: true, category: 'other', categoryMatched: false, isSpam: true, score: 0,
+  }) };
+  for (const { id: theme } of APPLICATION_THEMES) {
+    const app = await harness({ theme, analyzer });
+    const text = 'Платное размещение рекламы в канале';
+    assert.equal(await app.run(text, true), true, theme);
+    assert.equal(await app.run(text, true), false, theme);
+    assert.equal(app.saved.length, 1, theme);
+    assert.equal(app.saved[0].rawText, text, theme);
+    assert.equal(app.saved[0].status, 'NEW', theme);
+  }
+});
+
+test('предупреждение СМИ о фишинге проходит как целевая новость при совпадении рубрики', async () => {
+  const text = 'МВД предупредило о фишинге. Мошенники рассылают ссылки на поддельные страницы.';
+  const categories = [{ id: 'crime', slug: 'crime', name: 'Криминал', active: true, plusKeywords: 'фишинг' }];
+  for (const enabled of [false, true]) {
+    const analyzer = { enabled, processLead: async () => ({
+      analyzedByAi: enabled, category: 'crime', categoryMatched: true, isSpam: false, score: 90,
+    }) };
+    const app = await harness({ theme: 'news', categories, analyzer });
+    assert.equal(await app.run(text), true);
+    assert.equal(app.saved[0].categoryId, 'crime');
+    assert.equal(app.saved[0].status, 'NEW');
+  }
+});
+
 test('активный ИИ назначает категорию без ключевого слова, а Всё сохраняет сообщение с низкой оценкой', async () => {
   const analyzer = { enabled: true, processLead: async text => ({
     analyzedByAi: true, category: 'auto', categoryMatched: true, city: 'Ковров', isSpam: false, score: text.includes('Реклама') ? 5 : 90,

@@ -55,3 +55,18 @@ export async function updateAdminCategory<T extends AdminCategoryWithPublication
   const locks = globalThis.navigator?.locks;
   return locks ? locks.request(`smart-leads:category:${id}`, update) : update();
 }
+
+export async function saveMaxPublication(category: AdminCategoryWithPublication, draft: MaxPublication) {
+  const saved = maxPublicationOf(category);
+  let conflict = false;
+  const updated = await updateAdminCategory(category.id, current => {
+    const publication = maxPublicationOf(current);
+    if (sameMaxPublication(publication, draft)) return null;
+    if (!sameMaxPublication(publication, saved)) {
+      conflict = true;
+      return null;
+    }
+    return draft;
+  });
+  return { updated, conflict };
+}

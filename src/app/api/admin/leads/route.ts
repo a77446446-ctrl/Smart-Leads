@@ -14,7 +14,10 @@ export async function PATCH(req: NextRequest) {
 
     const lead = await prisma.lead.update({
       where: { id },
-      data: { status },
+      data: {
+        status,
+        ...(status === 'NEW' ? { moderationReason: null } : {}),
+      },
     });
 
     return NextResponse.json({ success: true, lead });
@@ -88,6 +91,7 @@ export async function GET(req: NextRequest) {
         categoryId: true,
         sourceChat: true,
         score: true,
+        moderationReason: true,
         price: true,
         status: true,
         createdAt: true,

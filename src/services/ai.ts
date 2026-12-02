@@ -3,7 +3,7 @@ import { buildLeadTitle } from '@/lib/lead-title';
 import { categoriesAllowedForLead, classifyLeadCategory, type LeadCategoryMatch, type LeadCategoryRule } from '@/lib/lead-category';
 import { prisma } from '@/lib/prisma';
 import { cleanLeadText } from '@/lib/lead-content';
-import { detectLeadSpam, hasVacancyIntent } from '@/lib/lead-moderation';
+import { detectLeadSpam, hasVacancyIntent, themedSpamReason } from '@/lib/lead-moderation';
 import { AI_ENABLED_KEY, AI_PROVIDER_KEY, DEEPSEEK_COMPLETIONS_URL, DEEPSEEK_MODEL } from '@/lib/ai-analysis-settings';
 import { readAiChatCompletion, type AiChatCompletion, type AiChatMessage } from '@/lib/ai-chat-completion';
 import { completeWithPositionApi, decryptPositionApiConfig, PositionApiError } from '@/lib/position-api';
@@ -23,6 +23,7 @@ export interface ProcessedLead {
   budget: string;
   score: number;
   isSpam: boolean;
+  spamReason?: string;
   categoryMatched: boolean;
   analyzedByAi?: boolean;
   cleanedText?: string;
@@ -115,6 +116,7 @@ type AnalysisProvider = {
 };
 
 export type LeadAnalyzer = {
+  localSpamReason?(text: string): string | null;
   enabled: boolean;
   requested?: boolean;
   recordSaved?(local: boolean, fallback: boolean): void;
@@ -199,6 +201,8 @@ function buildAnalysisMessages(text: string, categories: LeadCategoryRule[], the
         'category — точный id одной категории или other. Читай заголовок и всё описание. Выбирай самую конкретную подходящую рубрику по смыслу. Пример: под заголовком «Ночная смена» в описании сказано «нужны сварщики» — выбери рубрику для сварщиков, если она есть. Плюс-слова дают примеры, допускаются синонимы и словоформы. Учитывай исключения. Если подходящей рубрики нет, выбери other.',
         'isRelevant — подходит ли сообщение для целевого отбора. Ищи реальный заказ, запрос на услугу, вакансию или материал по подходящей рубрике. Отсутствие рубрики само по себе не делает заявку нецелевой.',
         'isSpam — реклама каналов, накрутка, мошенничество или массовый спам. Реальная вакансия или заявка сама по себе не спам.',
+        ...(theme === 'Работа' ? ['Отличай предложение работы от продажи рекламного места в канале вакансий. Оплата соискателем за отклик или доступ к вакансии — признак мошенничества. Платное размещение настоящей вакансии работодателем допустимо.'] : []),
+        ...(theme === 'Новости' ? ['Предупреждение СМИ о фишинге или мошенниках является новостью. Оцени, предлагает ли автор читателю участвовать в описываемой схеме.'] : []),
         'score — число от 0 до 100. Для спама и нецелевого сообщения меньше 30.',
         'city — город или населённый пункт, прямо указанный как место работы, заказа, услуги, объекта или события. Верни его официальное название в именительном падеже без префикса «г.». Не заменяй пригород крупным городом, не угадывай по каналу, району, метро или телефону. Для отсутствующего города верни пустую строку. budget — бюджет из сообщения или пустая строка.',
         'Активные категории в формате JSON: ' + JSON.stringify(catalog),
@@ -283,8 +287,11 @@ async function prepareLeadAnalyzer(allowTimeoutRetry = true): Promise<LeadAnalyz
   let invalidResponses = 0;
   let localSaved = 0;
   let fallbackSaved = 0;
+  const stopWords = settings.get('maks_spam_keywords') || '';
+  const localSpamReason = (text: string) => activeTheme ? themedSpamReason(cleanLeadText(text), activeTheme, stopWords) : null;
 
   return {
+    localSpamReason,
     enabled: Boolean(provider),
     requested: Boolean(resolution),
     recordSaved(local, fallback) {
@@ -294,16 +301,10 @@ async function prepareLeadAnalyzer(allowTimeoutRetry = true): Promise<LeadAnalyz
     status,
     async processLead(rawText, parseAll = false) {
       const text = cleanLeadText(rawText);
-      const stopWords = settings.get('maks_spam_keywords') || '';
-      const normalized = text.toLowerCase().replace(/ё/g, 'е');
-      const spam = activeTheme
-        ? stopWords.split(/[,;\n]/).some(word => {
-            const term = word.trim().toLowerCase().replace(/ё/g, 'е');
-            return term.length > 0 && normalized.includes(term);
-          })
-        : detectLeadSpam(text, stopWords);
+      const spamReason = activeTheme && !parseAll ? localSpamReason(text) : null;
+      const spam = activeTheme ? Boolean(spamReason) : detectLeadSpam(text, stopWords);
       const local: ProcessedLead = spam && !parseAll
-        ? { title: buildLeadTitle(text), category: 'other', city: 'Не указан', budget: '', score: 0, isSpam: true, categoryMatched: false, cleanedText: text }
+        ? { title: buildLeadTitle(text), category: 'other', city: 'Не указан', budget: '', score: 0, isSpam: true, spamReason: spamReason ?? undefined, categoryMatched: false, cleanedText: text }
         : fallbackScriptParse(text, categories);
       if (activeTheme && !cityAppearsInText(local.city, text)) local.city = 'Не указан';
       if (!provider || providerFailure || !text || (spam && !parseAll)) return local;
