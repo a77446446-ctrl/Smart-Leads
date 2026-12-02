@@ -2,40 +2,99 @@
 import { useDisplayBrandName } from '@/components/BrandingProvider';
 
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useUser } from '@/store/useUser';
+import { Building2, Briefcase, CalendarDays, ClipboardList, Clock, Gift, Handshake, LogOut, Newspaper, Settings, ShoppingBag, UserRound, Wallet, Wrench, type LucideIcon } from 'lucide-react';
+import { isApplicationThemeId, type ApplicationThemeId } from '@/lib/application-theme';
+import type { ProfileStats } from '@/lib/profile-stats';
+import { themeHasPublications } from '@/lib/publication-policy';
 
+const firstCard = {
+  news: { label: 'Сохранённые новости', icon: Newspaper },
+  events: { label: 'Сохранённые события', icon: CalendarDays },
+  free: { label: 'Сохранённые объявления', icon: Gift },
+  jobs: { label: 'Контакты работодателей', icon: Briefcase },
+  orders: { label: 'Контакты заказчиков', icon: ClipboardList },
+  property: { label: 'Контакты по объектам', icon: Building2 },
+  goods: { label: 'Контакты продавцов', icon: ShoppingBag },
+  commerce: { label: 'Деловые контакты', icon: Handshake },
+  services: { label: 'Контакты исполнителей', icon: Wrench },
+} satisfies Record<ApplicationThemeId, { label: string; icon: LucideIcon }>;
 
-import { Settings, LogOut, Award, History, TrendingUp } from 'lucide-react';
+const openedLabels = {
+  news: 'Открытые новости за семь дней',
+  events: 'Открытые события за семь дней',
+  free: 'Открытые объявления за семь дней',
+};
+
+function ProfileStatCards({ initialTheme }: { initialTheme: ApplicationThemeId | null }) {
+  const [stats, setStats] = useState<ProfileStats | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch('/api/profile/stats', { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const data = await response.json() as ProfileStats;
+        if (!controller.signal.aborted) setStats(data);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
+    return () => controller.abort();
+  }, []);
+
+  const theme = stats ? stats.theme : initialTheme;
+  const first = theme ? firstCard[theme] : { label: 'Открыто контактов', icon: UserRound };
+  const isPublic = themeHasPublications(theme);
+  const cards: { label: string; value?: string | number; icon: LucideIcon; href?: string }[] = [
+    { ...first, value: stats?.kind === 'public' ? stats.saved : stats?.purchasedLeads, href: isPublic ? '/my-leads' : undefined },
+    isPublic
+      ? { label: openedLabels[theme], icon: Clock, value: stats?.kind === 'public' ? stats.openedLastSevenDays : undefined }
+      : { label: 'Списано за контакты', icon: Wallet, value: stats?.kind === 'contact' ? `${stats.totalSpent}₽` : undefined },
+  ];
+
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-3" aria-busy={!stats && !failed}>
+        {cards.map(({ label, value, icon: Icon, href }) => {
+          const contents = (
+            <>
+              <div className="flex justify-center mb-2">
+                <Icon size={16} className="text-black" aria-hidden="true" />
+              </div>
+              <div className="text-lg font-black text-black">{value ?? '—'}</div>
+              <div className="text-[9px] text-[#666] uppercase font-bold">{label}</div>
+            </>
+          );
+          const className = 'glass-panel p-3 text-center border-black';
+          return href
+            ? <Link key={label} href={href} className={`${className} focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2`}>{contents}</Link>
+            : <div key={label} className={className}>{contents}</div>;
+        })}
+      </div>
+      {failed && <p role="status" className="mt-2 text-xs text-[#666]">Не удалось загрузить статистику.</p>}
+    </div>
+  );
+}
 
 export default function ProfilePage() {
   const displayBrandName = useDisplayBrandName();
-  const router = useRouter();
   const { user, logout, setNotifyEnabled } = useUser();
   const [savingNotifications, setSavingNotifications] = useState(false);
   const [categoryPreferences, setCategoryPreferences] = useState<any[]>([]);
   const [editingCategories, setEditingCategories] = useState(false);
-
-  const [userStats, setUserStats] = useState({ purchasedLeads: 0, totalSpent: 0 });
 
   useEffect(() => {
     fetch('/api/preferences/categories', { cache: 'no-store' })
       .then((res) => res.ok ? res.json() : [])
       .then((data) => setCategoryPreferences(Array.isArray(data) ? data : []))
       .catch(() => setCategoryPreferences([]));
-
-    fetch('/api/profile/stats', { cache: 'no-store' })
-      .then((res) => res.ok ? res.json() : null)
-      .then((data) => {
-        if (data && !data.error) {
-          setUserStats({ purchasedLeads: data.purchasedLeads || 0, totalSpent: data.totalSpent || 0 });
-        }
-      })
-      .catch(() => {});
   }, []);
 
   if (!user) return null;
+  const theme = isApplicationThemeId(user.applicationTheme) ? user.applicationTheme : null;
 
   const toggleCategoryNotifications = async (category: any) => {
     const enabled = !category.notifyEnabled;
@@ -81,11 +140,6 @@ export default function ProfilePage() {
     }
   };
 
-  const stats = [
-    { label: 'Куплено лидов', value: String(userStats.purchasedLeads), icon: History },
-    { label: 'Потрачено (всего)', value: `${userStats.totalSpent}₽`, icon: TrendingUp },
-  ];
-
   return (
     <div className="space-y-8">
       {/* Profile Header */}
@@ -104,18 +158,7 @@ export default function ProfilePage() {
         </div>
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 gap-3">
-        {stats.map((stat, i) => (
-          <div key={i} className="glass-panel p-3 text-center border-black">
-            <div className="flex justify-center mb-2">
-              <stat.icon size={16} className="text-black" />
-            </div>
-            <div className="text-lg font-black text-black">{stat.value}</div>
-            <div className="text-[9px] text-[#666] uppercase font-bold">{stat.label}</div>
-          </div>
-        ))}
-      </div>
+      <ProfileStatCards key={`${user.id}:${theme ?? ''}`} initialTheme={theme} />
 
       {/* Category Subscriptions */}
       {user.max_id && categoryPreferences.length > 0 && (

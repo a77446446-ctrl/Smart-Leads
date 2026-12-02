@@ -113,17 +113,18 @@ export async function GET(request: Request) {
       ).sort((left, right) => Number(right.publishedAt ?? right.createdAt ?? 0) - Number(left.publishedAt ?? left.createdAt ?? 0))
         .slice(0, take);
 
-    const newsIds = owned ? [] : visibleLeads.filter(lead => lead.accessMode === 'PUBLIC' && lead.publicationTheme === 'news').map(lead => lead.id);
-    const savedNews = newsIds.length ? await withRetry(() => prisma.savedNews.findMany({
-      where: { userId: user.id, leadId: { in: newsIds } }, select: { leadId: true },
+    const publicIds = owned ? [] : visibleLeads.filter(lead => lead.accessMode === 'PUBLIC' && themeHasPublications(lead.publicationTheme)).map(lead => lead.id);
+    const bookmarks = publicIds.length ? await withRetry(() => prisma.savedNews.findMany({
+      where: { userId: user.id, leadId: { in: publicIds } }, select: { leadId: true, publicationTheme: true },
     })) : [];
-    const savedNewsIds = new Set(savedNews.map(row => row.leadId));
+    const savedPublications = new Set(bookmarks.map(row => `${row.publicationTheme}:${row.leadId}`));
 
     return NextResponse.json(visibleLeads.map((lead) => {
       const { expiresAt, ...record } = lead;
       const isPublic = lead.accessMode === 'PUBLIC';
       const presentation = presentLeadEngagement(lead.rawText, lead.sourceEngagement);
       const isNews = isPublic && lead.publicationTheme === 'news';
+      const isSaved = savedPublications.has(`${lead.publicationTheme}:${lead.id}`);
       const cleanedText = isPublic ? publicationText(lead, presentation.text) : cleanLeadText(presentation.text);
       const title = isNews ? (cleanedText ? buildLeadTitle(cleanedText) : 'Новость') : isPublic ? lead.title : buildLeadTitle(lead.rawText, lead.title);
       // Тело статистики тоже может содержать контакты: в ответ отдаём только счётчики.
@@ -145,7 +146,8 @@ export async function GET(request: Request) {
         sourceChat: null,
         isPurchased: false,
         media: isPublic ? lead.media : [],
-        ...(isNews ? { isNewsSaved: savedNewsIds.has(lead.id), expiresAt } : {}),
+        ...(isNews ? { isNewsSaved: isSaved, expiresAt }
+          : isPublic && themeHasPublications(lead.publicationTheme) ? { isPublicationSaved: isSaved } : {}),
       };
     }), { headers: { 'Cache-Control': 'private, no-store', ...(theme ? { 'X-Application-Theme': theme } : {}) } });
   } catch (error) {

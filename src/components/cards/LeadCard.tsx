@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LeadPhotos } from '@/components/cards/LeadPhotos';
 import { LeadEngagement } from '@/components/cards/LeadEngagement';
 import Image from 'next/image';
+import Link from 'next/link';
 import { Bookmark, MapPin, Clock, Phone, Link as LinkIcon } from 'lucide-react';
 import { LeadText, LeadIcon } from '@/components/ui/LeadText';
 import { leadMapLabel } from '@/lib/lead-map-link';
 import { knownLeadCity, leadLocationLabel } from '@/lib/lead-location';
 import { isApplicationThemeId, themePresentation, type ApplicationThemeId } from '@/lib/application-theme';
-import { themeHasPublications } from '@/lib/publication-policy';
+import { savedPublicationsUrl, themeHasPublications, type PublicTheme } from '@/lib/publication-policy';
 
 interface LeadCardProps {
   lead: any;
@@ -15,7 +16,7 @@ interface LeadCardProps {
   isPurchased?: boolean;
   highlighted?: boolean;
   feedTheme?: ApplicationThemeId | null;
-  onNewsRemoved?: (id: string) => void;
+  onSavedRemoved?: (id: string) => void;
 }
 
 const phoneContactClass = 'm-1 inline-flex items-center gap-1 whitespace-nowrap rounded border border-black bg-accent px-1.5 py-0.5 align-middle text-[11px] font-black text-black';
@@ -29,10 +30,17 @@ function formatLeadCreatedAt(value: unknown): string {
   return `${time}, ${day}`;
 }
 
-export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onNewsRemoved }: LeadCardProps) => {
+function recordPublicationOpen(leadId: string, theme: PublicTheme) {
+  void fetch('/api/profile/publication-views', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ leadId, theme }), keepalive: true,
+  }).catch(() => {});
+}
+
+export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onSavedRemoved }: LeadCardProps) => {
   const [expanded, setExpanded] = useState(false);
   const [savedOverride, setSavedOverride] = useState<boolean | null>(null);
-  const [savingNews, setSavingNews] = useState(false);
+  const [savingPublication, setSavingPublication] = useState(false);
   const [saveError, setSaveError] = useState('');
 
   const isInfo = lead.category?.slug === 'info' || lead.category?.name?.toLowerCase().includes('инфо');
@@ -41,36 +49,45 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onN
   const isNews = theme === 'news';
   const presentation = themePresentation(theme);
   const canBuy = Boolean(onBuy && !isPurchased && !isInfo && !isPublic);
-  const canSaveNews = isPublic && lead.publicationTheme === 'news' && typeof lead.isNewsSaved === 'boolean';
-  const isNewsSaved = savedOverride ?? Boolean(lead.isNewsSaved);
+  const publicTheme = isPublic && themeHasPublications(lead.publicationTheme) ? lead.publicationTheme : null;
+  const bookmark = lead.isPublicationSaved ?? lead.isNewsSaved;
+  const canBookmark = publicTheme !== null && typeof bookmark === 'boolean';
+  const isSaved = savedOverride ?? Boolean(bookmark);
   const hasDetails = Boolean(canBuy && presentation.detailsLabel);
+  const canExpand = (lead.rawText?.length || 0) > 280 || hasDetails;
   const displayDate = lead.publishedAt || lead.createdAt;
 
   // Mask contacts if it's not purchased yet, regardless of price
   const shouldMask = !isPurchased && !isInfo && !isPublic;
   const locationLabel = isNews ? knownLeadCity(lead.city) : leadLocationLabel(lead.rawText, lead.city);
 
-  const toggleNews = async () => {
-    if (savingNews) return;
-    const saved = !isNewsSaved;
-    setSavingNews(true);
+  const leadId = lead.id;
+  useEffect(() => {
+    if (highlighted && publicTheme) recordPublicationOpen(leadId, publicTheme);
+  }, [highlighted, leadId, publicTheme]);
+
+  const toggleBookmark = async () => {
+    if (!publicTheme || savingPublication) return;
+    const saved = !isSaved;
+    setSavingPublication(true);
     setSaveError('');
+    const errorText = isNews ? 'Не удалось изменить сохранение новости' : 'Не удалось изменить сохранение публикации';
     try {
-      const response = await fetch('/api/saved-news', {
+      const response = await fetch(savedPublicationsUrl(publicTheme), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId: lead.id, saved }),
       });
       const result = await response.json().catch(() => null) as { saved?: boolean; error?: string } | null;
       if (!response.ok || result?.saved !== saved) {
-        setSaveError(result?.error || 'Не удалось изменить сохранение новости');
+        setSaveError(result?.error || errorText);
         return;
       }
       setSavedOverride(saved);
-      if (!saved) onNewsRemoved?.(lead.id);
+      if (!saved) onSavedRemoved?.(lead.id);
     } catch {
-      setSaveError('Не удалось изменить сохранение новости. Проверьте подключение и повторите.');
+      setSaveError(`${errorText}. Проверьте подключение и повторите.`);
     } finally {
-      setSavingNews(false);
+      setSavingPublication(false);
     }
   };
 
@@ -201,7 +218,12 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onN
 
         {/* Title */}
         <h3 className="text-black font-bold text-[17px] leading-snug mb-3">
-          <LeadText text={lead.title} />
+          {publicTheme && onBuy && !highlighted && !canExpand ? (
+            <Link href={`/dashboard?lead=${encodeURIComponent(leadId)}`} prefetch={false}
+              className="hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+              <LeadText text={lead.title} />
+            </Link>
+          ) : <LeadText text={lead.title} />}
         </h3>
 
         {(isPurchased || isPublic) && <LeadPhotos photos={lead.media} />}
@@ -211,9 +233,12 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onN
           {expanded ? renderTextWithLinks(lead.rawText) : renderTextWithLinks(lead.rawText, 280)}
         </p>
 
-        {((lead.rawText?.length || 0) > 280 || hasDetails) && (
+        {canExpand && (
           <button 
-            onClick={() => setExpanded(!expanded)}
+            onClick={() => {
+              if (!expanded && publicTheme) recordPublicationOpen(leadId, publicTheme);
+              setExpanded(!expanded);
+            }}
             aria-expanded={expanded}
             className="text-zinc-700 text-xs font-semibold hover:text-black mb-4 border-b border-zinc-300 pb-0.5"
           >
@@ -246,19 +271,19 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onN
         </button>
       )}
 
-      {canSaveNews && (
+      {canBookmark && (
         <div className="relative z-10 mt-4 space-y-2">
-          <button type="button" onClick={toggleNews} disabled={savingNews}
-            aria-label={onNewsRemoved ? 'Убрать из сохранённых' : 'Сохранить новость'}
-            aria-pressed={onNewsRemoved ? undefined : isNewsSaved}
+          <button type="button" onClick={toggleBookmark} disabled={savingPublication}
+            aria-label={onSavedRemoved ? 'Убрать из сохранённых' : isNews ? 'Сохранить новость' : 'Сохранить публикацию'}
+            aria-pressed={onSavedRemoved ? undefined : isSaved}
             className="inline-flex min-h-11 items-center gap-2 border border-black bg-white px-3.5 text-xs font-bold text-black
               shadow-[4px_4px_0_#000] enabled:hover:bg-accent/10
               enabled:active:translate-y-1 enabled:active:shadow-none
               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[5px] focus-visible:outline-black
               motion-safe:transition-[background-color,box-shadow,transform] motion-safe:duration-150 disabled:opacity-60"
           >
-            <Bookmark size={16} aria-hidden="true" className={isNewsSaved ? 'fill-accent' : undefined} />
-            {savingNews ? 'Обновляем…' : onNewsRemoved ? 'Убрать из сохранённых' : isNewsSaved ? 'Сохранено' : 'Сохранить'}
+            <Bookmark size={16} aria-hidden="true" className={isSaved ? 'fill-accent' : undefined} />
+            {savingPublication ? 'Обновляем…' : onSavedRemoved ? 'Убрать из сохранённых' : isSaved ? 'Сохранено' : 'Сохранить'}
           </button>
           {saveError && <p role="alert" className="text-xs font-medium text-red-700">{saveError}</p>}
         </div>

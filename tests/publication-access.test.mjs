@@ -12,6 +12,7 @@ class AuthenticationError extends Error {}
 const next = { NextResponse: { json: (body, init) => Response.json(body, init) } };
 const themeSettings = loadTs('src/lib/application-theme.ts', {});
 const publicationPolicy = loadTs('src/lib/publication-policy.ts', {});
+const savedPublications = loadTs('src/lib/saved-publications.ts', { '@/lib/prisma': { prisma: {} } });
 
 test('лента открывает контакты только явно бесплатной публикации, старый лид остаётся закрытым', async () => {
   const rows = ['PUBLIC', 'CONTACT', undefined].map((accessMode, index) => ({
@@ -53,7 +54,7 @@ test('лента новостей читает только публичную �
       setting: { findUnique: async () => ({ value: 'news' }) },
       savedNews: { findMany: async ({ where }) => {
         assert.deepEqual(where, { userId: 'reader', leadId: { in: ['news-post'] } });
-        return [{ leadId: 'news-post' }];
+        return [{ leadId: 'news-post', publicationTheme: 'news' }];
       } },
       lead: { findMany: async ({ where }) => {
         assert.equal(where.accessMode, 'PUBLIC');
@@ -192,10 +193,12 @@ test('личные закладки сохраняют очищенную нов
   let userId = 'first';
   let active = true;
   let moderated = false;
+  let publicationTheme = 'news';
   const route = loadTs('src/app/api/saved-news/route.ts', {
     'next/server': next,
     '@/lib/auth/current-user': { AuthenticationError, requireCurrentUser: async () => ({ id: userId }) },
     '@/lib/bounded-json': { readBoundedJson }, '@/lib/lead-engagement': engagement,
+    '@/lib/publication-policy': publicationPolicy, '@/lib/saved-publications': savedPublications,
     '@/lib/redact-contact': contacts, '@/lib/lead-title': titles,
     '@/lib/same-app-origin': { isSameAppOrigin: request => request.headers.get('origin') === 'https://app.example' },
     '@/lib/prisma': { prisma: {
@@ -203,28 +206,29 @@ test('личные закладки сохраняют очищенную нов
         findFirst: async ({ where }) => {
           assert.equal(where.id, leadId);
           assert.equal(where.accessMode, 'PUBLIC');
-          assert.equal(where.publicationTheme, 'news');
+          assert.equal(where.publicationTheme, publicationTheme);
           assert.equal(where.deletedAt, null);
-          return active ? { rawText: 'В городе открылась выставка\nТелефон +7 999 123-45-67', city: 'Москва', publishedAt, category: { name: 'Город' } } : null;
+          return active ? { title: 'Выставка', rawText: 'В городе открылась выставка\nТелефон +7 999 123-45-67', city: 'Москва', publishedAt, category: { name: 'Город' } } : null;
         },
-        findMany: async () => active ? [{ id: leadId, accessMode: 'PUBLIC', publicationTheme: 'news', deletedAt: null, expiresAt: null, media: [photo] }] : [],
+        findMany: async () => active ? [{ id: leadId, accessMode: 'PUBLIC', publicationTheme, deletedAt: null, expiresAt: null, media: [photo] }] : [],
       },
       leadDeletion: { findMany: async () => moderated ? [{ id: leadId }] : [] },
       savedNews: {
         createMany: async ({ data, skipDuplicates }) => {
           assert.equal(skipDuplicates, true);
-          const key = `${data.userId}_${data.leadId}`;
+          const key = `${data.userId}_${data.leadId}_${data.publicationTheme}`;
           if (!records.has(key)) records.set(key, { ...data, savedAt: publishedAt });
         },
-        findMany: async ({ where }) => [...records.values()].filter(row => row.userId === where.userId),
-        deleteMany: async ({ where }) => records.delete(`${where.userId}_${where.leadId}`),
+        findMany: async ({ where }) => [...records.values()].filter(row => row.userId === where.userId && row.publicationTheme === where.publicationTheme),
+        deleteMany: async ({ where }) => records.delete(`${where.userId}_${where.leadId}_${where.publicationTheme}`),
       },
     } },
   });
-  const change = (saved, origin = 'https://app.example') => route.PUT(new Request(url, {
+  const themeUrl = (theme) => theme === 'news' ? url : `${url}?theme=${theme}`;
+  const change = (saved, origin = 'https://app.example', theme = publicationTheme) => route.PUT(new Request(themeUrl(theme), {
     method: 'PUT', headers: { Origin: origin }, body: JSON.stringify({ leadId, saved }),
   }));
-  const list = async () => (await (await route.GET(new Request(url))).json()).items;
+  const list = async (theme = publicationTheme) => (await (await route.GET(new Request(themeUrl(theme)))).json()).items;
   assert.equal((await change(true, 'https://other.example')).status, 403);
   assert.deepEqual(await (await change(true)).json(), { saved: true });
   assert.equal((await change(true)).status, 200);
@@ -244,6 +248,20 @@ test('личные закладки сохраняют очищенную нов
   assert.deepEqual(await (await change(false)).json(), { saved: false });
   assert.equal(records.size, 0);
   assert.equal((await change(true)).status, 404);
+
+  active = true;
+  moderated = false;
+  for (publicationTheme of ['events', 'free']) {
+    assert.equal((await change(true)).status, 200);
+    const [item] = await list();
+    assert.equal(item.publicationTheme, publicationTheme);
+    assert.equal(item.title, 'Выставка');
+    assert.equal(item.isPublicationSaved, true);
+    assert.match(item.rawText, /999 123-45-67/);
+    assert.deepEqual(await list('news'), []);
+  }
+  await change(false, 'https://app.example', 'news');
+  assert.equal(records.size, 2);
 });
 
 test('прямой запрос покупки бесплатной публикации не меняет баланс, статус и покупки', async () => {

@@ -3,6 +3,12 @@ export function isPublicPublication(value: { accessMode?: string | null }): bool
   return value.accessMode === 'PUBLIC';
 }
 
-export function themeHasPublications(theme: string): boolean {
-  return ['news', 'events', 'free'].includes(theme);
+export type PublicTheme = 'news' | 'events' | 'free';
+
+export function themeHasPublications(theme: unknown): theme is PublicTheme {
+  return theme === 'news' || theme === 'events' || theme === 'free';
+}
+
+export function savedPublicationsUrl(theme: PublicTheme): string {
+  return theme === 'news' ? '/api/saved-news' : `/api/saved-news?theme=${theme}`;
 }

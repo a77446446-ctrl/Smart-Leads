@@ -4,11 +4,11 @@ import { readBoundedJson } from '@/lib/bounded-json';
 import { presentLeadEngagement } from '@/lib/lead-engagement';
 import { buildLeadTitle } from '@/lib/lead-title';
 import { prisma } from '@/lib/prisma';
+import { themeHasPublications } from '@/lib/publication-policy';
 import { removeNewsContacts } from '@/lib/redact-contact';
 import { isSameAppOrigin } from '@/lib/same-app-origin';
+import { publicationExpiryReason, publicationIdPattern } from '@/lib/saved-publications';
 
-const leadIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const publicNews = { accessMode: 'PUBLIC', publicationTheme: 'news' };
 const pageSize = 30;
 
 function reply(body: unknown, status = 200) {
@@ -17,24 +17,26 @@ function reply(body: unknown, status = 200) {
 
 function handleError(error: unknown) {
   if (error instanceof AuthenticationError) return reply({ error: error.message }, 401);
-  console.error('[СОХРАНЁННЫЕ НОВОСТИ]', error);
-  return reply({ error: 'Не удалось обработать сохранённые новости' }, 500);
+  console.error('[СОХРАНЁННЫЕ ПУБЛИКАЦИИ]', error);
+  return reply({ error: 'Не удалось обработать сохранённые публикации' }, 500);
 }
 
 export async function GET(request: Request) {
   try {
     const { id: userId } = await requireCurrentUser();
     const { searchParams } = new URL(request.url);
+    const publicationTheme = searchParams.get('theme') ?? 'news';
+    if (!themeHasPublications(publicationTheme)) return reply({ error: 'Некорректная тема публикаций' }, 400);
     const cursor = searchParams.get('before');
     const [cursorDate, cursorId] = cursor?.split('_') ?? [];
     const before = cursorDate ? new Date(cursorDate) : null;
-    if (cursor !== null && (!before || !Number.isFinite(before.getTime()) || !leadIdPattern.test(cursorId ?? '') || cursor !== `${before.toISOString()}_${cursorId}`)) {
-      return reply({ error: 'Некорректная страница сохранённых новостей' }, 400);
+    if (cursor !== null && (!before || !Number.isFinite(before.getTime()) || !publicationIdPattern.test(cursorId ?? '') || cursor !== `${before.toISOString()}_${cursorId}`)) {
+      return reply({ error: 'Некорректная страница сохранённых публикаций' }, 400);
     }
 
     const rows = await prisma.savedNews.findMany({
       where: {
-        userId,
+        userId, publicationTheme,
         ...(before && { OR: [{ savedAt: { lt: before } }, { savedAt: before, leadId: { lt: cursorId } }] }),
       },
       orderBy: [{ savedAt: 'desc' }, { leadId: 'desc' }],
@@ -53,7 +55,7 @@ export async function GET(request: Request) {
         },
       }),
       prisma.leadDeletion.findMany({
-        where: { id: { in: leadIds }, reason: { not: 'Истёк срок рубрики' } },
+        where: { id: { in: leadIds }, reason: { not: publicationExpiryReason } },
         select: { id: true },
       }),
     ]);
@@ -62,10 +64,11 @@ export async function GET(request: Request) {
     const now = new Date();
     const items = page.flatMap(row => {
       const original = originalById.get(row.leadId);
-      if (removed.has(row.leadId) || (original && (original.deletedAt || original.accessMode !== publicNews.accessMode || original.publicationTheme !== publicNews.publicationTheme))) return [];
+      if (removed.has(row.leadId) || (original && (original.deletedAt || original.accessMode !== 'PUBLIC' || original.publicationTheme !== publicationTheme))) return [];
       return [{
         id: row.leadId, title: row.title, rawText: row.rawText, city: row.city, publishedAt: row.publishedAt,
-        category: { name: row.categoryName }, ...publicNews, isNewsSaved: true,
+        category: { name: row.categoryName }, accessMode: 'PUBLIC', publicationTheme,
+        ...(publicationTheme === 'news' ? { isNewsSaved: true } : { isPublicationSaved: true }),
         media: original && (!original.expiresAt || original.expiresAt > now) ? original.media : [],
       }];
     });
@@ -80,31 +83,35 @@ export async function PUT(request: Request) {
   if (!isSameAppOrigin(request)) return reply({ error: 'Недопустимый источник запроса' }, 403);
   try {
     const { id: userId } = await requireCurrentUser();
+    const publicationTheme = new URL(request.url).searchParams.get('theme') ?? 'news';
+    if (!themeHasPublications(publicationTheme)) return reply({ error: 'Некорректная тема публикаций' }, 400);
     const body = await readBoundedJson(request, 512).catch(() => null) as { leadId?: unknown; saved?: unknown } | null;
-    if (typeof body?.leadId !== 'string' || !leadIdPattern.test(body.leadId) || typeof body.saved !== 'boolean') {
+    if (typeof body?.leadId !== 'string' || !publicationIdPattern.test(body.leadId) || typeof body.saved !== 'boolean') {
       return reply({ error: 'Некорректные данные закладки' }, 400);
     }
     const leadId = body.leadId.toLowerCase();
     if (!body.saved) {
-      await prisma.savedNews.deleteMany({ where: { userId, leadId } });
+      await prisma.savedNews.deleteMany({ where: { userId, leadId, publicationTheme } });
       return reply({ saved: false });
     }
 
     const lead = await prisma.lead.findFirst({
       where: {
-        id: leadId, ...publicNews, status: 'NEW', deletedAt: null,
+        id: leadId, accessMode: 'PUBLIC', publicationTheme, status: 'NEW', deletedAt: null,
         OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
       },
       select: {
-        rawText: true, sourceEngagement: true, city: true, publishedAt: true,
+        title: true, rawText: true, sourceEngagement: true, city: true, publishedAt: true,
         category: { select: { name: true } },
       },
     });
-    if (!lead) return reply({ error: 'Новость больше недоступна в ленте' }, 404);
-    const text = removeNewsContacts(presentLeadEngagement(lead.rawText, lead.sourceEngagement).text);
+    if (!lead) return reply({ error: publicationTheme === 'news' ? 'Новость больше недоступна в ленте' : 'Публикация больше недоступна в ленте' }, 404);
+    const presentedText = presentLeadEngagement(lead.rawText, lead.sourceEngagement).text;
+    const text = publicationTheme === 'news' ? removeNewsContacts(presentedText) : presentedText;
+    const title = publicationTheme === 'news' ? (text ? buildLeadTitle(text) : 'Новость') : lead.title;
     await prisma.savedNews.createMany({
       data: {
-        userId, leadId, rawText: text, title: text ? buildLeadTitle(text) : 'Новость',
+        userId, leadId, publicationTheme, rawText: text, title,
         city: lead.city, categoryName: lead.category.name, publishedAt: lead.publishedAt,
       },
       skipDuplicates: true,

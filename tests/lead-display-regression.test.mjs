@@ -140,6 +140,46 @@ function loadComponent(relative, overrides = {}) {
 const { LeadText } = loadComponent('src/components/ui/LeadText.tsx');
 const { LeadCard } = loadComponent('src/components/cards/LeadCard.tsx');
 
+test('профиль сохраняет два прямоугольника, подписи и иконки соответствуют теме', () => {
+  let applicationTheme;
+  const { default: ProfilePage } = loadComponent('src/app/(dashboard)/profile/page.tsx', {
+    '@/components/BrandingProvider': { useDisplayBrandName: () => 'Smart Leads' },
+    '@/store/useUser': { useUser: () => ({ user: { id: 'reader', name: 'Читатель', role: 'user', applicationTheme } }) },
+  });
+  const themes = {
+    news: ['Сохранённые новости', 'newspaper', 'Открытые новости за семь дней', 'clock'],
+    events: ['Сохранённые события', 'calendar-days', 'Открытые события за семь дней', 'clock'],
+    free: ['Сохранённые объявления', 'gift', 'Открытые объявления за семь дней', 'clock'],
+    jobs: ['Контакты работодателей', 'briefcase', 'Списано за контакты', 'wallet'],
+    orders: ['Контакты заказчиков', 'clipboard-list', 'Списано за контакты', 'wallet'],
+    property: ['Контакты по объектам', 'building2', 'Списано за контакты', 'wallet'],
+    goods: ['Контакты продавцов', 'shopping-bag', 'Списано за контакты', 'wallet'],
+    commerce: ['Деловые контакты', 'handshake', 'Списано за контакты', 'wallet'],
+    services: ['Контакты исполнителей', 'wrench', 'Списано за контакты', 'wallet'],
+  };
+  for (const [theme, [firstLabel, firstIcon, secondLabel, secondIcon]] of Object.entries(themes)) {
+    applicationTheme = theme;
+    const html = renderToStaticMarkup(React.createElement(ProfilePage));
+    assert.equal((html.match(/glass-panel p-3 text-center border-black/g) ?? []).length, 2);
+    assert.ok(html.includes('grid grid-cols-2 gap-3'));
+    for (const expected of [firstLabel, secondLabel, `lucide-${firstIcon}`, `lucide-${secondIcon}`]) {
+      assert.ok(html.includes(expected), `${theme}: ${expected}`);
+    }
+    assert.equal(html.includes('href="/my-leads"'), secondIcon === 'clock');
+  }
+});
+
+test('у короткой публичной записи есть явное открытие, у контакта закладки нет', () => {
+  const lead = { id: 'short', title: 'Выставка', rawText: 'Вход свободный', publicationTheme: 'events', accessMode: 'PUBLIC', isPublicationSaved: true };
+  const html = renderToStaticMarkup(React.createElement(LeadCard, { lead, onBuy() {} }));
+  assert.match(html, /href="\/dashboard\?lead=short"/);
+  assert.match(html, /aria-label="Сохранить публикацию" aria-pressed="true"/);
+  const focused = renderToStaticMarkup(React.createElement(LeadCard, { lead, highlighted: true, onBuy() {} }));
+  assert.doesNotMatch(focused, /href="\/dashboard\?lead=short"/);
+  const contact = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...lead, accessMode: 'CONTACT' }, onBuy() {} }));
+  assert.doesNotMatch(contact, /Сохранить публикацию/);
+});
+
 test('новость читается без доступа к контакту, старая бесплатная по цене заявка остаётся защищённой', () => {
   const lead = { id: 'news', title: 'Турнир', rawText: 'Футбол: +79991234567', category: { slug: 'sport' }, price: 0 };
   const news = { ...lead, rawText: 'Сегодня футбольный турнир. '.repeat(20), publicationTheme: 'news', accessMode: 'PUBLIC' };
@@ -152,7 +192,7 @@ test('новость читается без доступа к контакту,
   const savedInFeed = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...news, isNewsSaved: true } }));
   assert.match(savedInFeed, /aria-label="Сохранить новость" aria-pressed="true"/);
   assert.match(savedInFeed, /lucide-bookmark fill-accent/);
-  const saved = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...news, isNewsSaved: true }, onNewsRemoved() {} }));
+  const saved = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...news, isNewsSaved: true }, onSavedRemoved() {} }));
   assert.match(saved, /aria-label="Убрать из сохранённых"/);
   assert.match(saved, /lucide-bookmark fill-accent/);
   const old = renderToStaticMarkup(React.createElement(LeadCard, { lead, onBuy() {} }));

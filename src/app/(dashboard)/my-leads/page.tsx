@@ -8,17 +8,21 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { themePresentation } from '@/lib/application-theme';
 import { SavedNewsList } from '@/components/cards/SavedNewsList';
+import { themeHasPublications } from '@/lib/publication-policy';
 
 export default function MyLeadsPage() {
   const { user } = useUser();
-  return user?.applicationTheme === 'news' ? <SavedNewsList /> : <PurchasedLeads />;
+  const theme = user?.applicationTheme;
+  const focusedLeadId = useSearchParams().get('lead');
+  if (themeHasPublications(theme) && (theme === 'news' || !focusedLeadId)) {
+    return <SavedNewsList key={theme} theme={theme} />;
+  }
+  return <PurchasedLeads focusedLeadId={focusedLeadId} />;
 }
 
-function PurchasedLeads() {
+function PurchasedLeads({ focusedLeadId }: { focusedLeadId: string | null }) {
   const { user } = useUser();
   const presentation = themePresentation(user?.applicationTheme);
-  const searchParams = useSearchParams();
-  const focusedLeadId = searchParams.get('lead');
   const [myLeads, setMyLeads] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 

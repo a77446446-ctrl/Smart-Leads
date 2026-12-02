@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
 import { LeadCard } from '@/components/cards/LeadCard';
 import { themePresentation } from '@/lib/application-theme';
+import { savedPublicationsUrl, type PublicTheme } from '@/lib/publication-policy';
 
 type SavedNewsCard = {
   id: string;
@@ -14,22 +15,24 @@ type SavedNewsCard = {
   category: { name: string };
   publishedAt: string;
   accessMode: 'PUBLIC';
-  publicationTheme: 'news';
-  isNewsSaved: true;
+  publicationTheme: PublicTheme;
+  isNewsSaved?: true;
+  isPublicationSaved?: true;
   media: { id: string; mimeType: string }[];
 };
 
 type SavedPage = { items: SavedNewsCard[]; next: string | null };
 
-async function loadSavedPage(cursor: string | null, signal?: AbortSignal): Promise<SavedPage> {
-  const query = cursor ? `?before=${encodeURIComponent(cursor)}` : '';
-  const response = await fetch(`/api/saved-news${query}`, { cache: 'no-store', signal });
-  if (!response.ok) throw new Error('Не удалось загрузить сохранённые новости.');
+async function loadSavedPage(theme: PublicTheme, cursor: string | null, signal?: AbortSignal): Promise<SavedPage> {
+  const query = cursor ? `${theme === 'news' ? '?' : '&'}before=${encodeURIComponent(cursor)}` : '';
+  const response = await fetch(`${savedPublicationsUrl(theme)}${query}`, { cache: 'no-store', signal });
+  if (!response.ok) throw new Error();
   return response.json();
 }
 
-export function SavedNewsList() {
-  const presentation = themePresentation('news');
+export function SavedNewsList({ theme }: { theme: PublicTheme }) {
+  const presentation = themePresentation(theme);
+  const errorMessage = theme === 'news' ? 'Не удалось загрузить сохранённые новости.' : 'Не удалось загрузить сохранённые публикации.';
   const [items, setItems] = useState<SavedNewsCard[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -38,7 +41,7 @@ export function SavedNewsList() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadSavedPage(null, controller.signal).then(page => {
+    void loadSavedPage(theme, null, controller.signal).then(page => {
       if (controller.signal.aborted) return;
       setItems(page.items);
       setCursor(page.next);
@@ -48,13 +51,13 @@ export function SavedNewsList() {
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, theme]);
 
   const loadMore = async () => {
     setError(false);
     setLoading(true);
     try {
-      const page = await loadSavedPage(cursor);
+      const page = await loadSavedPage(theme, cursor);
       setItems(current => [...current, ...page.items]);
       setCursor(page.next);
     } catch {
@@ -68,14 +71,14 @@ export function SavedNewsList() {
     <div className="space-y-6">
       <h2 className="text-2xl font-black">{presentation.myItemsLabel}</h2>
       {items.map(item => (
-        <LeadCard key={item.id} lead={item} onNewsRemoved={id => setItems(current => current.filter(news => news.id !== id))} />
+        <LeadCard key={item.id} lead={item} onSavedRemoved={id => setItems(current => current.filter(publication => publication.id !== id))} />
       ))}
-      {error && <p role="alert" className="text-sm font-bold text-red-700">Не удалось загрузить сохранённые новости.</p>}
+      {error && <p role="alert" className="text-sm font-bold text-red-700">{errorMessage}</p>}
       {loading && <Loader2 className="mx-auto animate-spin text-accent" aria-label="Загрузка" />}
       {!items.length && !cursor && !loading && !error && (
         <div className="glass-panel space-y-4 p-10 text-center">
           <p className="text-sm font-bold text-zinc-600">{presentation.myItemsEmpty}</p>
-          <Link href="/dashboard" className="neon-button inline-block w-full text-center">Перейти к новостям</Link>
+          <Link href="/dashboard" className="neon-button inline-block w-full text-center">{theme === 'news' ? 'Перейти к новостям' : 'Перейти в ленту'}</Link>
         </div>
       )}
       {(cursor || error) && !loading && (
