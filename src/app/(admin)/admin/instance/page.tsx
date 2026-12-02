@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { APPLICATION_THEMES } from '@/lib/application-theme';
+import { MaxPublicationSettings } from '@/components/MaxPublicationSettings';
 
 type Field = { value: string; configured: boolean };
 type Snapshot = Record<string, Field>;
-type Definition = { key: string; label: string; hint: string; secret?: boolean; inactiveForSelfEmployed?: boolean };
+type Definition = { key: string; label: string; hint: string; placeholder?: string; secret?: boolean; inactiveForSelfEmployed?: boolean };
 type Feedback = { ok: boolean; message: string };
 type TelegramDeliveryState = {
   enabled: boolean;
@@ -17,14 +18,23 @@ function valueToSave(key: string, value: string) {
   return value.trim() || (key === 'LEGAL_OPERATOR_TYPE' ? 'SOLE_PROPRIETOR' : '');
 }
 
+// Формат совпадает с проверкой никнейма при сохранении на сервере.
+const maxBotUsernamePattern = /^[A-Za-z0-9_][A-Za-z0-9_-]{1,63}$/;
+
+function instanceDraftValue(key: string, value: string): string {
+  if (key === 'MAX_BOT_USERNAME' && !maxBotUsernamePattern.test(value.trim())) return '';
+  return value;
+}
+
 function hasFieldChanges(field: Definition, saved: Field | undefined, draft: string) {
   if (!saved) return false;
   const value = valueToSave(field.key, draft);
   if (field.secret) return Boolean(value);
+  if (field.key === 'MAX_BOT_USERNAME' && value && !maxBotUsernamePattern.test(value)) return false;
   if (field.key === 'TELEGRAM_PUBLISH_THEMES') {
     return value.split(',').sort().join(',') !== saved.value.split(',').sort().join(',');
   }
-  const savedValue = saved.value.trim() || (field.key === 'TELEGRAM_PUBLISH_ENABLED' ? 'false' : '');
+  const savedValue = instanceDraftValue(field.key, saved.value).trim() || (field.key === 'TELEGRAM_PUBLISH_ENABLED' ? 'false' : '');
   return value !== savedValue;
 }
 
@@ -42,16 +52,16 @@ const groups: Array<{ title: string; description: string; fields: Definition[] }
   {
     title: 'MAX', description: 'Бот и Mini App вашего экземпляра. После смены токена или секрета обновите подписку webhook.',
     fields: [
-      { key: 'MAX_BOT_TOKEN', label: 'Токен бота MAX', hint: 'Из настроек бота на платформе MAX.', secret: true },
-      { key: 'MAX_BOT_USERNAME', label: 'Никнейм бота', hint: 'Только часть ссылки max.ru/… — без @ и адреса сайта.' },
-      { key: 'MAX_WEBHOOK_SECRET', label: 'Секрет webhook', hint: 'Создайте случайную строку из латинских букв, цифр, _ и -.', secret: true },
+      { key: 'MAX_BOT_TOKEN', label: 'Токен бота MAX', hint: 'В кабинете MAX для партнёров откройте «Чат-боты», выберите своего бота и скопируйте токен из его настроек.', secret: true },
+      { key: 'MAX_BOT_USERNAME', label: 'Никнейм бота', hint: 'Скопируйте имя бота после max.ru/. Например, из ссылки https://max.ru/example_bot сюда нужно вписать example_bot. Знак @, параметры ссылки и пробелы пропустите.', placeholder: 'example_bot' },
+      { key: 'MAX_WEBHOOK_SECRET', label: 'Секрет webhook', hint: 'По этому секрету приложение проверяет входящие события MAX. Сгенерируйте его в генераторе паролей. Рекомендуем 32–64 случайных символа из латинских букв, цифр, _ и -. После сохранения нажмите «Подключить webhook MAX».', placeholder: 'Случайная строка', secret: true },
     ],
   },
   {
     title: 'Telegram · Вход', description: 'Пара Client ID и Client Secret для входа пользователей на сайт. Оба значения выдаёт BotFather в разделе Login Widget выбранного бота.',
     fields: [
-      { key: 'TELEGRAM_CLIENT_ID', label: 'Client ID', hint: 'Числовой ID из раздела Login Widget.' },
-      { key: 'TELEGRAM_CLIENT_SECRET', label: 'Client Secret', hint: 'Вставьте секрет из Login Widget. Сервер использует его для подтверждения входа через Telegram.', secret: true },
+      { key: 'TELEGRAM_CLIENT_ID', label: 'Client ID', hint: 'В мини-приложении BotFather выберите бота, откройте Login Widget и скопируйте числовой Client ID.' },
+      { key: 'TELEGRAM_CLIENT_SECRET', label: 'Client Secret', hint: 'Скопируйте Client Secret из того же раздела Login Widget. Он используется для входа пользователей через Telegram.', secret: true },
     ],
   },
   {
@@ -66,9 +76,9 @@ const groups: Array<{ title: string; description: string; fields: Definition[] }
   {
     title: 'ЮKassa', description: 'Реквизиты магазина клиента. Реальные платежи требуют заполненных юридических данных ниже.',
     fields: [
-      { key: 'YOOKASSA_SHOP_ID', label: 'Shop ID', hint: 'Числовой идентификатор магазина ЮKassa.' },
-      { key: 'YOOKASSA_SECRET_KEY', label: 'Секретный ключ API', hint: 'Из кабинета ЮKassa → Интеграция → Ключи API.', secret: true },
-      { key: 'YOOKASSA_VAT_CODE', label: 'Код НДС', hint: 'Код из настроек чеков магазина; 1 означает «Без НДС».' },
+      { key: 'YOOKASSA_SHOP_ID', label: 'Shop ID', hint: 'В кабинете ЮKassa откройте «Настройки → Магазин» и скопируйте числовой shopId.' },
+      { key: 'YOOKASSA_SECRET_KEY', label: 'Секретный ключ API', hint: 'Возьмите ключ того же магазина в разделе «Интеграция → Ключи API» кабинета ЮKassa.', secret: true },
+      { key: 'YOOKASSA_VAT_CODE', label: 'Код НДС', hint: 'Укажите код ставки для чеков этого магазина. Код 1 соответствует варианту «Без НДС».' },
     ],
   },
   {
@@ -77,8 +87,8 @@ const groups: Array<{ title: string; description: string; fields: Definition[] }
       { key: 'LEGAL_OPERATOR_TYPE', label: 'Статус оператора', hint: 'Если у вас есть статус ИП, выберите «ИП», в том числе при применении НПД.' },
       { key: 'LEGAL_DOCUMENT_VERSION', label: 'Версия документов', hint: 'Например, 2026-09-16. Измените при обновлении документов.' },
       { key: 'LEGAL_EFFECTIVE_DATE', label: 'Дата начала действия', hint: 'Например, 16 сентября 2026 года.' },
-      { key: 'LEGAL_OPERATOR_NAME', label: 'Имя или название', hint: 'Настоящее имя самозанятого, ИП или название организации.' },
-      { key: 'LEGAL_TAX_ID', label: 'ИНН', hint: 'Настоящий ИНН оператора.' },
+      { key: 'LEGAL_OPERATOR_NAME', label: 'Имя или название', hint: 'Введите ФИО самозанятого или ИП либо полное название организации по её реквизитам.' },
+      { key: 'LEGAL_TAX_ID', label: 'ИНН', hint: 'Введите ИНН из реквизитов оператора. Поле принимает 10 или 12 цифр.' },
       { key: 'LEGAL_REGISTRATION_ID', label: 'ОГРН / ОГРНИП', hint: 'ОГРН организации или ОГРНИП предпринимателя.', inactiveForSelfEmployed: true },
       { key: 'LEGAL_ADDRESS', label: 'Юридический адрес', hint: 'Адрес организации или ИП для реквизитов сервиса.', inactiveForSelfEmployed: true },
       { key: 'LEGAL_EMAIL', label: 'Email оператора', hint: 'Адрес для юридических обращений пользователей.' },
@@ -104,7 +114,7 @@ export default function InstancePage() {
         if (!response.ok) throw new Error('Не удалось загрузить настройки');
         const data = await response.json() as Snapshot;
         setSnapshot(data);
-        setDraft(Object.fromEntries(Object.entries(data).map(([key, item]) => [key, item.value])));
+        setDraft(Object.fromEntries(Object.entries(data).map(([key, item]) => [key, instanceDraftValue(key, item.value)])));
       })
       .catch(cause => setError(cause instanceof Error ? cause.message : 'Ошибка загрузки'));
   }, []);
@@ -152,7 +162,7 @@ export default function InstancePage() {
       if (!response.ok) throw new Error(data.error || 'Не удалось сохранить');
       setSnapshot(data as Snapshot);
       setDraft(previous => (previous[key] || '') === submittedDraft
-        ? { ...previous, [key]: (data as Snapshot)[key]?.value || '' }
+        ? { ...previous, [key]: instanceDraftValue(key, (data as Snapshot)[key]?.value ?? '') }
         : previous);
       if (key === 'TELEGRAM_BOT_TOKEN' || key === 'TELEGRAM_PUBLISH_CHAT_ID') setTelegramTest(null);
       if (key === 'TELEGRAM_BOT_TOKEN' || key.startsWith('TELEGRAM_PUBLISH_')) {
@@ -161,17 +171,6 @@ export default function InstancePage() {
       }
       setMessage(clear ? 'Настройка удалена.' : 'Настройка сохранена.');
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Ошибка сохранения'); }
-    finally { setBusy(''); }
-  }
-
-  async function connectMaxWebhook() {
-    setBusy('webhook'); setError(''); setMessage('');
-    try {
-      const response = await fetch('/api/admin/bot/chats', { method: 'POST' });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'MAX не принял webhook');
-      setMessage('Webhook MAX подключён: ' + data.webhookUrl);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Ошибка подключения MAX'); }
     finally { setBusy(''); }
   }
 
@@ -188,19 +187,27 @@ export default function InstancePage() {
           const inactive = isSelfEmployed && field.inactiveForSelfEmployed;
           const label = isSelfEmployed && field.key === 'LEGAL_OPERATOR_NAME' ? 'ФИО' : field.label;
           const value = draft[field.key] || '';
+          const hintId = `${field.key}-hint`;
+          const invalidNickname = field.key === 'MAX_BOT_USERNAME' && Boolean(value.trim()) && !maxBotUsernamePattern.test(value.trim());
+          const storedValue = snapshot[field.key]?.value ?? '';
+          const invalidStoredNickname = Boolean(storedValue.trim()) && !instanceDraftValue(field.key, storedValue);
+          const fieldMessage = invalidNickname
+            ? 'Введите только никнейм бота, как в примере выше.'
+            : invalidStoredNickname ? 'В текущей настройке не найден корректный никнейм. Введите никнейм вашего бота и сохраните.' : '';
+          const description = fieldMessage ? `${hintId} ${field.key}-message` : hintId;
           const selectedThemes = value.split(',').filter(Boolean);
           const change = (next: string) => setDraft(previous => ({ ...previous, [field.key]: next }));
           const controlClass = 'min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white';
           const control = field.key === 'LEGAL_OPERATOR_TYPE' ? (
-            <select id={field.key} value={value || 'SOLE_PROPRIETOR'} onChange={event => change(event.target.value)} className={controlClass}>
+            <select id={field.key} aria-describedby={description} value={value || 'SOLE_PROPRIETOR'} onChange={event => change(event.target.value)} className={controlClass}>
               <option value="SOLE_PROPRIETOR">ИП</option><option value="COMPANY">Организация</option><option value="SELF_EMPLOYED">Самозанятый без ИП</option>
             </select>
           ) : field.key === 'TELEGRAM_PUBLISH_ENABLED' ? (
-            <select id={field.key} value={value || 'false'} onChange={event => change(event.target.value)} className={controlClass}>
+            <select id={field.key} aria-describedby={description} value={value || 'false'} onChange={event => change(event.target.value)} className={controlClass}>
               <option value="false">Выключена</option><option value="true">Включена</option>
             </select>
           ) : field.key === 'TELEGRAM_PUBLISH_THEMES' ? (
-            <div id={field.key} role="group" aria-label={label} className="grid w-full gap-2 sm:grid-cols-2">
+            <div id={field.key} role="group" aria-label={label} aria-describedby={description} className="grid w-full gap-2 sm:grid-cols-2">
               {APPLICATION_THEMES.map(theme => {
                 const checked = selectedThemes.includes(theme.id);
                 return <label key={theme.id} className="flex items-center gap-2 text-sm">
@@ -210,25 +217,36 @@ export default function InstancePage() {
               })}
             </div>
           ) : (
-            <input id={field.key} type={field.secret ? 'password' : 'text'} autoComplete="off" disabled={inactive} value={inactive ? '' : value} onChange={event => change(event.target.value)} placeholder={inactive ? '' : field.secret && snapshot[field.key]?.configured ? 'Сохранено — введите новое значение только для замены' : 'Введите значение'} className={`${controlClass} disabled:opacity-40`} />
+            <input id={field.key} aria-describedby={description} aria-invalid={invalidNickname || undefined}
+              type={field.secret ? 'password' : 'text'} autoComplete="off" disabled={inactive} value={inactive ? '' : value}
+              onChange={event => change(event.target.value)}
+              placeholder={inactive ? '' : field.secret && snapshot[field.key]?.configured ? 'Сохранено — введите новое значение только для замены' : field.placeholder ?? 'Введите значение'}
+              className={`${controlClass} placeholder:text-zinc-400 disabled:opacity-40`} />
           );
           return <div key={field.key} className="border-t border-zinc-700 pt-5">
             {field.key === 'TELEGRAM_PUBLISH_THEMES' ? <p className="text-sm font-bold">{label}</p> : <label htmlFor={field.key} className="block text-sm font-bold">{label}</label>}
-            <p className="mt-1 text-xs text-zinc-400">{inactive ? 'Поле доступно для ИП и организаций.' : field.hint}</p>
+            <p id={hintId} className="mt-1 text-xs text-zinc-400">{inactive ? 'Поле доступно для ИП и организаций.' : field.hint}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {control}
               <button type="button" disabled={inactive || Boolean(busy) || !hasFieldChanges(field, snapshot[field.key], value)} onClick={() => save(field.key)} className="rounded-lg bg-accent px-5 py-3 font-bold text-black disabled:opacity-40">Сохранить</button>
               {field.secret && snapshot[field.key]?.configured && <button type="button" disabled={Boolean(busy)} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 px-3 py-3 text-sm">Удалить</button>}
             </div>
+            {fieldMessage && <p id={`${field.key}-message`} className="mt-2 text-xs text-zinc-400">{fieldMessage}</p>}
             {field.secret && <p className="mt-2 text-xs text-zinc-400">{snapshot[field.key]?.configured ? 'Секрет настроен' : 'Секрет не настроен'}</p>}
           </div>;
         })}
       </div>
-      {group.title === 'MAX' && <button type="button" disabled={Boolean(busy)} onClick={connectMaxWebhook} className="mt-6 rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">Подключить webhook MAX</button>}
+      {group.title === 'MAX' && <MaxPublicationSettings integrationBusy={Boolean(busy)} />}
       {group.title === 'Telegram · Публикация лидов' && <div className="mt-6 space-y-3">
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={Boolean(busy) || !snapshot.TELEGRAM_BOT_TOKEN?.configured || !snapshot.TELEGRAM_PUBLISH_CHAT_ID?.configured} onClick={testTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">{busy === 'telegram-test' ? 'Отправляем…' : 'Отправить пробное сообщение'}</button>
-          <button type="button" disabled={Boolean(busy)} onClick={checkTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">{busy === 'telegram-check' ? 'Проверяем…' : 'Проверить состояние'}</button>
+          <div className="max-w-xs">
+            <button type="button" aria-describedby="telegram-test-hint" disabled={Boolean(busy) || !snapshot.TELEGRAM_BOT_TOKEN?.configured || !snapshot.TELEGRAM_PUBLISH_CHAT_ID?.configured} onClick={testTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">{busy === 'telegram-test' ? 'Отправляем…' : 'Отправить пробное сообщение'}</button>
+            <p id="telegram-test-hint" className="mt-2 text-xs text-zinc-400">После сохранения токена и ID чата отправьте пробное сообщение и проверьте, где оно появилось.</p>
+          </div>
+          <div className="max-w-xs">
+            <button type="button" aria-describedby="telegram-check-hint" disabled={Boolean(busy)} onClick={checkTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">{busy === 'telegram-check' ? 'Проверяем…' : 'Проверить состояние'}</button>
+            <p id="telegram-check-hint" className="mt-2 text-xs text-zinc-400">Показывает доступ бота к чату, состояние автопубликации и результат последней отправки лида.</p>
+          </div>
         </div>
         <div role="status" className="space-y-1 text-sm text-zinc-300">
           {telegramTest && <p className={telegramTest.ok ? 'text-green-300' : 'text-red-300'}>{telegramTest.message}</p>}

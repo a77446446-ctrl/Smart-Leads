@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { loadTs } from './helpers/load-ts.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (path) => readFile(new URL(path, root), 'utf8');
@@ -26,23 +27,18 @@ test('MAX-ссылки мини-приложения и идентификато
   assert.equal(bot.normalizeMaxNumericId('9223372036854775807'), '9223372036854775807');
   assert.equal(bot.normalizeMaxNumericId('-9223372036854775808'), '-9223372036854775808');
   assert.equal(bot.normalizeMaxNumericId(123n), '123');
-  const categoryPage = await read('src/app/(admin)/admin/categories/page.tsx');
-  assert.match(categoryPage, /Начать обнаружение/);
-  assert.match(categoryPage, /Опубликуйте любой новый пост/);
-  assert.match(categoryPage, /<select[\s\S]*showcaseChatId/);
-  assert.match(categoryPage, /method: 'POST'/);
-  assert.doesNotMatch(categoryPage, /@mychannel/);
-  assert.doesNotMatch(categoryPage, /max\.ru\/chat\//);
   assert.equal(bot.normalizeMaxNumericId(Number.MAX_SAFE_INTEGER + 1), null);
   assert.equal(bot.normalizeMaxNumericId('9223372036854775808'), null);
   assert.throws(() => bot.buildMaxMiniAppLink('bad payload'));
 });
 
 test('администратор может включить webhook и обнаружить канал по событию MAX', async () => {
-  const [route, bot, webhookSetup, categoryPage] = await Promise.all([
+  const [route, bot, webhookSetup, publication, integrations, categories] = await Promise.all([
     read('src/app/api/admin/bot/chats/route.ts'),
     read('src/lib/max-bot.ts'),
     read('scripts/setup-max-webhook.js'),
+    read('src/components/MaxPublicationSettings.tsx'),
+    read('src/app/(admin)/admin/instance/page.tsx'),
     read('src/app/(admin)/admin/categories/page.tsx'),
   ]);
 
@@ -54,9 +50,51 @@ test('администратор может включить webhook и обна
   assert.match(bot, /'message_created'/);
   assert.match(bot, /MAX_WEBHOOK_SECRET/);
   assert.match(webhookSetup, /"message_created"/);
-  assert.match(categoryPage, /knownChatIds/);
-  assert.match(categoryPage, /detectedChat/);
-  assert.match(categoryPage, /showcaseChatId: detectedChat\.chatId/);
+  assert.match(integrations, /group\.title === 'MAX' && <MaxPublicationSettings/);
+  assert.match(categories, /\/admin\/instance[^'\n]*#max-publication/);
+  assert.doesNotMatch(categories, /Начать обнаружение|\/api\/admin\/bot\/chats/);
+  assert.match(publication, /Начать обнаружение/);
+  assert.match(publication, /Опубликуйте любой новый пост/);
+  assert.match(publication, /<select[\s\S]*showcaseChatId/);
+  assert.match(publication, /method: 'POST'/);
+  assert.match(publication, /knownChatIds/);
+  assert.match(publication, /showcaseChatId: detectedChat\.chatId/);
+  assert.doesNotMatch(publication, /@mychannel|max\.ru\/chat\//);
+});
+
+test('два экрана сохраняют настройки категории через актуальную запись и оставляют её прочие поля', async t => {
+  const { maxPublicationOf, updateAdminCategory } = loadTs('src/lib/admin-category-publication.ts', {});
+  const categoryId = 'category';
+  let stored = {
+    id: categoryId, name: 'Спорт', theme: 'news', plusKeywords: 'футбол', ttlMinutes: 120,
+    showcaseEnabled: true, showcaseChatId: '-123', showcaseKind: 'PRIVATE',
+  };
+  let writes = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, '/api/admin/category');
+    if (init.method === 'POST') {
+      writes += 1;
+      stored = JSON.parse(init.body);
+      return Response.json(stored);
+    }
+    return Response.json([stored]);
+  });
+  const oldForm = { ...stored };
+  await updateAdminCategory(categoryId, () => ({ showcaseChatId: '-456' }));
+  assert.equal(stored.plusKeywords, 'футбол');
+  assert.equal(stored.ttlMinutes, 120);
+  assert.equal(stored.showcaseKind, 'PRIVATE');
+
+  await updateAdminCategory(categoryId, current => ({
+    ...oldForm, plusKeywords: 'хоккей', ...maxPublicationOf(current),
+  }));
+  assert.equal(stored.plusKeywords, 'хоккей');
+  assert.equal(stored.showcaseChatId, '-456');
+  assert.equal(stored.showcaseEnabled, true);
+
+  await updateAdminCategory(categoryId, () => null);
+  await assert.rejects(() => updateAdminCategory('missing', () => ({})), /недоступна в текущей теме/);
+  assert.equal(writes, 2);
 });
 
 test('webhook MAX настраивается официальной подпиской и принимает события каналов', async () => {

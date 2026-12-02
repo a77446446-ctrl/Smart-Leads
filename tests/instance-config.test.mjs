@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { encryptInstanceValue, decryptInstanceValue } from '../src/lib/instance-secrets.ts';
 import { missingLegalFields } from '../src/lib/legal-required.ts';
 import { loadTs } from './helpers/load-ts.mjs';
@@ -31,6 +33,7 @@ test('самозанятый указывает реальные имя, ИНН 
 test('сохранение доступно только при изменении значения, набора тем или замене секрета', () => {
   const { hasFieldChanges } = loadTs('src/app/(admin)/admin/instance/page.tsx', {
     '@/lib/application-theme': {},
+    '@/components/MaxPublicationSettings': {},
   }, 'exports.hasFieldChanges = hasFieldChanges;');
   const saved = value => ({ value, configured: Boolean(value) });
   const shop = { key: 'YOOKASSA_SHOP_ID' };
@@ -52,4 +55,43 @@ test('сохранение доступно только при изменени
   const secret = { key: 'TELEGRAM_CLIENT_SECRET', secret: true };
   assert.equal(hasFieldChanges(secret, { value: '', configured: true }, ' '), false);
   assert.equal(hasFieldChanges(secret, { value: '', configured: true }, 'новый секрет'), true);
+});
+
+test('заполнитель никнейма MAX остаётся подсказкой, корректный никнейм сохраняется как значение', () => {
+  const { hasFieldChanges, instanceDraftValue } = loadTs('src/app/(admin)/admin/instance/page.tsx', {
+    '@/lib/application-theme': {},
+    '@/components/MaxPublicationSettings': {},
+  }, 'exports.hasFieldChanges = hasFieldChanges; exports.instanceDraftValue = instanceDraftValue;');
+  const field = { key: 'MAX_BOT_USERNAME' };
+  const invalid = 'Никнейм MAX-бота этого клиента';
+  const stored = value => ({ value, configured: Boolean(value) });
+  assert.equal(instanceDraftValue(field.key, invalid), '');
+  assert.equal(instanceDraftValue(field.key, 'company_bot'), 'company_bot');
+  assert.equal(hasFieldChanges(field, stored(invalid), ''), false);
+  assert.equal(hasFieldChanges(field, stored(invalid), 'https://max.ru/company_bot'), false);
+  assert.equal(hasFieldChanges(field, stored(invalid), 'company_bot'), true);
+  assert.equal(hasFieldChanges(field, stored('company_bot'), ' company_bot '), false);
+  assert.equal(hasFieldChanges(field, stored('company_bot'), ''), true);
+});
+
+test('поля интеграций связаны с видимыми подсказками, пример никнейма выводится только как placeholder', () => {
+  const { default: InstancePage, groups } = loadTs('src/app/(admin)/admin/instance/page.tsx', {
+    '@/lib/application-theme': loadTs('src/lib/application-theme.ts', {}),
+    '@/components/MaxPublicationSettings': loadTs('src/components/MaxPublicationSettings.tsx', {
+      '@/lib/admin-category-publication': loadTs('src/lib/admin-category-publication.ts', {}),
+    }),
+  }, 'exports.groups = groups;');
+  const html = renderToStaticMarkup(React.createElement(InstancePage));
+  for (const { fields } of groups) {
+    for (const { key } of fields) {
+      assert.match(html, new RegExp(`id="${key}"[^>]+aria-describedby="${key}-hint"`));
+      assert.match(html, new RegExp(`id="${key}-hint"[^>]+>[^<]+`));
+    }
+  }
+  for (const id of ['max-webhook', 'max-discovery', 'max-refresh', 'max-category', 'max-enabled', 'max-channel', 'max-kind', 'telegram-test', 'telegram-check']) {
+    assert.ok(html.includes(`aria-describedby="${id}-hint"`));
+    assert.ok(html.includes(`id="${id}-hint"`));
+  }
+  assert.match(html, /id="MAX_BOT_USERNAME"[^>]*placeholder="example_bot"[^>]*value=""/);
+  assert.match(html, /id="MAX_WEBHOOK_SECRET-hint"[^>]*>[^<]*32–64 случайных символа/);
 });
