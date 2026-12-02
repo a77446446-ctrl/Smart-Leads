@@ -1,55 +1,78 @@
 import { adminGuard } from '@/lib/auth/admin-guard';
-export const dynamic = 'force-dynamic';
+import { readActiveApplicationTheme } from '@/lib/application-theme';
+import { overviewActivityWindowMs, overviewDayBounds, overviewDayKey, type AdminOverview } from '@/lib/admin-overview';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { themeHasPublications } from '@/lib/publication-policy';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
   const denied = await adminGuard();
   if (denied) return denied;
   try {
-    const { searchParams } = new URL(request.url);
-    const dateParam = searchParams.get('date');
-    let today: Date;
-    if (dateParam) {
-      const [y, m, d] = dateParam.split('-');
-      // Start of day in MSK (UTC+3) corresponds to 21:00 UTC of previous day
-      today = new Date(Date.UTC(parseInt(y), parseInt(m) - 1, parseInt(d) - 1, 21, 0, 0, 0));
-    } else {
-      today = new Date();
-      // Adjust current time to MSK, then find start of MSK day, then convert back to UTC
-      const mskTime = new Date(today.getTime() + 3 * 3600 * 1000);
-      today = new Date(Date.UTC(mskTime.getUTCFullYear(), mskTime.getUTCMonth(), mskTime.getUTCDate() - 1, 21, 0, 0, 0));
-    }
+    const now = new Date();
+    const dateParam = new URL(request.url).searchParams.get('date');
+    const bounds = overviewDayBounds(dateParam ?? overviewDayKey(now));
+    if (!bounds) return NextResponse.json({ error: 'Укажите корректную дату' }, { status: 400 });
+    const day = { gte: bounds.start, lt: bounds.end };
+    const theme = await readActiveApplicationTheme(prisma);
 
-    const nextDay = new Date(today.getTime() + 24 * 3600 * 1000);
-
-    const [revenueToday, newLeads, activeMasters, activeSubs] = await Promise.all([
+    const [revenue, newPublications, activeUsers, paid] = await Promise.all([
       prisma.transaction.aggregate({
         where: {
-          type: 'BUY',
-          createdAt: { gte: today, lt: nextDay },
+          type: { in: ['BUY', 'SUBSCRIPTION'] },
+          createdAt: day,
         },
         _sum: { amount: true },
       }),
       prisma.lead.count({
-        where: { createdAt: { gte: today, lt: nextDay } },
+        where: {
+          createdAt: day,
+          deletedAt: null,
+          duplicateOfId: null,
+          ...(!theme ? {} : themeHasPublications(theme)
+            ? { accessMode: 'PUBLIC', publicationTheme: theme }
+            : { accessMode: 'CONTACT', OR: [
+              { publicationTheme: theme },
+              { publicationTheme: null, category: { is: { theme } } },
+            ] }),
+        },
       }),
       prisma.user.count({
-        where: { role: 'USER', deletedAt: null },
+        where: {
+          role: 'USER',
+          deletedAt: null,
+          lastLoginAt: { gte: new Date(now.getTime() - overviewActivityWindowMs), lte: now },
+        },
       }),
-      prisma.subscription.count({
-        where: { expiresAt: { gt: new Date() } },
-      }),
+      prisma.$queryRaw<{ count: number }[]>`
+        SELECT COUNT(DISTINCT (subscription."userId", subscription."categoryId"))::int AS count
+        FROM "Subscription" AS subscription
+        JOIN "User" AS subscriber ON subscriber.id = subscription."userId"
+        WHERE subscription."expiresAt" > ${now}
+          AND subscriber."deletedAt" IS NULL
+          AND EXISTS (
+            SELECT 1 FROM "PaymentOrder" AS payment
+            WHERE payment."userId" = subscription."userId"
+              AND payment."categoryId" = subscription."categoryId"
+              AND payment.kind = 'SUBSCRIPTION'
+              AND payment.status = 'SUCCEEDED'
+              AND payment.amount > 0
+              AND payment."creditedAt" IS NOT NULL
+          )
+      `,
     ]);
 
     return NextResponse.json({
-      revenueToday: Number(revenueToday._sum.amount || 0),
-      newLeads,
-      activeMasters,
-      activeSubscriptions: activeSubs,
-    });
+      theme,
+      revenueForDay: revenue._sum.amount ?? 0,
+      newPublications,
+      activeUsers,
+      paidSubscriptions: paid[0]?.count ?? 0,
+    } satisfies AdminOverview, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
-    console.error('Failed to fetch admin stats:', error);
-    return NextResponse.json({ error: 'Failed to fetch admin stats' }, { status: 500 });
+    console.error('Не удалось загрузить показатели обзора', error);
+    return NextResponse.json({ error: 'Не удалось загрузить показатели обзора' }, { status: 500 });
   }
 }

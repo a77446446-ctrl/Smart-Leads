@@ -30,6 +30,7 @@ await import('./category-editor.test.mjs');
 await import('./themed-message-processor.test.mjs');
 await import('./publication-access.test.mjs');
 await import('./profile-stats.test.mjs');
+await import('./admin-overview.test.mjs');
 await import('./chat-discovery-stage-4.test.mjs');
 await import('./legal-stage-5.test.mjs');
 await import('./yookassa-stage-6.test.mjs');
