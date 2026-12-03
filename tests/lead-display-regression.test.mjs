@@ -235,6 +235,9 @@ test('новость читается без доступа к контакту,
   const news = { ...lead, rawText: 'Сегодня футбольный турнир. '.repeat(20), publicationTheme: 'news', accessMode: 'PUBLIC' };
   const html = renderToStaticMarkup(React.createElement(LeadCard, { lead: news, onBuy() {} }));
   assert.match(html, /grid grid-cols-2 items-start[\s\S]*Открыть новость[\s\S]*col-start-2[\s\S]*lucide-volume2[\s\S]*text-blue-700[\s\S]*Озвучка/);
+  const speechButton = html.match(/<button[^>]+col-start-2[^>]*>[\s\S]*?<\/button>/)?.[0] ?? '';
+  assert.match(speechButton, /\bunderline\b/);
+  assert.doesNotMatch(speechButton, /\bbg-blue-|\bborder-blue-/);
   const shortNews = renderToStaticMarkup(React.createElement(LeadCard, { lead: { ...news, rawText: 'Стадион открыт.' }, onBuy() {} }));
   assert.match(shortNews, /grid grid-cols-2 items-start[\s\S]*href="\/dashboard\?lead=news">Открыть новость<\/a>[\s\S]*col-start-2/);
   assert.doesNotMatch(html, /tel:|забрать контакт|контакт скрыт|бесплатно/iu);
