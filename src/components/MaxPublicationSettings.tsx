@@ -24,7 +24,7 @@ const networkIssues: Record<NetworkIssue, string> = {
   tls: 'Контейнер не смог установить защищённое соединение с MAX. Проверьте сертификаты и TLS на сервере.',
   dns: 'Контейнер не смог разрешить имя platform-api2.max.ru. Проверьте DNS контейнера.',
   timeout: 'MAX не ответил вовремя. Проверьте исходящее HTTPS-соединение контейнера с platform-api2.max.ru на порту 443.',
-  network: 'Контейнер не смог подключиться к platform-api2.max.ru. Проверьте исходящий HTTPS на порту 443.',
+  network: 'Сервер Smart Leads не смог подключиться к platform-api2.max.ru. Проверьте исходящее HTTPS-соединение на порту 443 из контейнера Smart Leads.',
 };
 
 function PublicationFeedback({ feedback }: { feedback: Feedback | null }) {
@@ -240,18 +240,25 @@ export function MaxPublicationSettings({ integrationBusy, maxConfigured, credent
 
   return <div id="max-publication" className="mt-6 scroll-mt-24 space-y-4 border-t border-zinc-700 pt-5">
     <h3 className="text-base font-black">Публикация в MAX</h3>
+    <div className="space-y-2">
+      <p id="max-check-hint" className={hintClass}>Начните с проверки связи. Она покажет, отвечает ли MAX API и относится ли сохранённый токен к указанному боту.</p>
+      <button type="button" aria-describedby="max-check-hint" className={`${buttonClass} sm:w-auto`} disabled={disabled} onClick={checkConnection}>
+        {busy === 'check' ? 'Проверяем связь…' : 'Проверить связь с MAX'}
+      </button>
+      <PublicationFeedback feedback={diagnosticFeedback} />
+    </div>
     <div className="grid gap-4 sm:grid-cols-3">
       <div>
         <button type="button" aria-describedby="max-webhook-hint" className={buttonClass} disabled={disabled || !maxConfigured} onClick={() => connectWebhook(false)}>
           {busy === 'webhook' ? 'Подключаем…' : 'Подключить webhook MAX'}
         </button>
-        <p id="max-webhook-hint" className={hintClass}>Нажмите после сохранения токена и секрета. Webhook позволяет приложению получать события от MAX.</p>
+        <p id="max-webhook-hint" className={hintClass}>Подключите или обновите получение событий MAX после сохранения токена и секрета. Адрес webhook приложение формирует автоматически.</p>
       </div>
       <div>
         <button type="button" aria-describedby="max-discovery-hint" className={buttonClass} disabled={disabled || !maxConfigured} onClick={() => connectWebhook(true)}>
           {busy === 'discover' ? 'Идёт обнаружение…' : 'Начать обнаружение'}
         </button>
-        <p id="max-discovery-hint" className={hintClass}>Назначьте бота администратором канала с правом читать и публиковать сообщения. Нажмите кнопку и опубликуйте новый пост в канале.</p>
+        <p id="max-discovery-hint" className={hintClass}>Назначьте бота администратором канала с правом читать и публиковать сообщения. Кнопка подключит webhook и начнёт поиск. Когда появится подсказка, опубликуйте новый пост в канале.</p>
       </div>
       <div>
         <button type="button" aria-describedby="max-refresh-hint" className={buttonClass} disabled={disabled} onClick={() => void run('refresh', setChannelFeedback, async signal => {
@@ -270,12 +277,6 @@ export function MaxPublicationSettings({ integrationBusy, maxConfigured, credent
     {channels && <p role="status" className="text-sm text-zinc-400">
       {channels.length ? `Подключённых MAX-каналов: ${channels.length}` : 'Подключённых MAX-каналов пока нет.'}
     </p>}
-    <div className="space-y-2">
-      <button type="button" className={`${buttonClass} sm:w-auto`} disabled={disabled} onClick={checkConnection}>
-        {busy === 'check' ? 'Проверяем связь…' : 'Проверить связь с MAX'}
-      </button>
-      <PublicationFeedback feedback={diagnosticFeedback} />
-    </div>
     {categoryError && <p role="alert" className="text-sm text-red-300">{categoryError}</p>}
     <fieldset aria-describedby="max-category-hint" disabled={disabled || categoriesLoading || !categories.length}>
       <legend className="text-sm font-bold">Категории</legend>

@@ -35,6 +35,7 @@ export interface MaxMessagePayload {
     };
   }>;
   notify?: boolean;
+  leadSpeechUrl?: string;
 }
 
 export class MaxBotApiError extends Error {
@@ -206,6 +207,7 @@ export function buildLeadTeaserMessage(lead: LeadMessageData): MaxMessagePayload
   ], description, [
     'Доступ к контакту: ' + priceLabel(lead),
     'Контакт скрыт до получения лида.',
+    '🔷 Официальное приложение Smart Leads — подробности и подписки по кнопке ниже.',
   ]);
 
   const buttons = [];
@@ -218,6 +220,7 @@ export function buildLeadTeaserMessage(lead: LeadMessageData): MaxMessagePayload
     text,
     attachments: keyboard(buttons),
     notify: true,
+    leadSpeechUrl: buildMaxMiniAppLink(`listen_${lead.id}`),
   };
 }
 
@@ -284,6 +287,20 @@ export async function sendMaxMessage(
   const url = new URL('/messages', MAX_API_BASE_URL);
   url.searchParams.set(recipientType === 'USER' ? 'user_id' : 'chat_id', normalizedRecipientId);
 
+  const { leadSpeechUrl, ...message } = payload;
+  if (leadSpeechUrl && message.attachments?.length) {
+    const enabled = await import('@/lib/publication-speech-config')
+      .then(({ readPublicationSpeechEnabled }) => readPublicationSpeechEnabled())
+      .catch(() => false);
+    if (enabled) {
+      const [inlineKeyboard, ...rest] = message.attachments;
+      message.attachments = [{
+        ...inlineKeyboard,
+        payload: { buttons: [...inlineKeyboard.payload.buttons, [{ type: 'link', text: '🔊 Озвучка', url: leadSpeechUrl }]] },
+      }, ...rest];
+    }
+  }
+
   let response: Response;
   try {
     response = await fetch(url, {
@@ -292,7 +309,7 @@ export async function sendMaxMessage(
         Authorization: token,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(message),
       signal: AbortSignal.timeout(10_000),
     });
   } catch {

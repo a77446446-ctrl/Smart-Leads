@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { LeadPhotos } from '@/components/cards/LeadPhotos';
 import { LeadEngagement } from '@/components/cards/LeadEngagement';
+import { PublicationSpeechButton, PublicationSpeechEnabled } from '@/components/cards/PublicationSpeechButton';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Bookmark, MapPin, Clock, Phone, Link as LinkIcon } from 'lucide-react';
@@ -17,6 +18,7 @@ interface LeadCardProps {
   highlighted?: boolean;
   feedTheme?: ApplicationThemeId | null;
   onSavedRemoved?: (id: string) => void;
+  emphasizeSpeech?: boolean;
 }
 
 const phoneContactClass = 'm-1 inline-flex items-center gap-1 whitespace-nowrap rounded border border-black bg-accent px-1.5 py-0.5 align-middle text-[11px] font-black text-black';
@@ -37,7 +39,7 @@ function recordPublicationOpen(leadId: string, theme: PublicTheme) {
   }).catch(() => {});
 }
 
-export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onSavedRemoved }: LeadCardProps) => {
+export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onSavedRemoved, emphasizeSpeech = false }: LeadCardProps) => {
   const [expanded, setExpanded] = useState(false);
   const [savedOverride, setSavedOverride] = useState<boolean | null>(null);
   const [savingPublication, setSavingPublication] = useState(false);
@@ -233,8 +235,8 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onS
           {expanded ? renderTextWithLinks(lead.rawText) : renderTextWithLinks(lead.rawText, 280)}
         </p>
 
-        {canExpand && (
-          <button 
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          {canExpand && <button type="button"
             onClick={() => {
               if (!expanded && publicTheme) recordPublicationOpen(leadId, publicTheme);
               setExpanded(!expanded);
@@ -243,8 +245,11 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onS
             className="text-zinc-700 text-xs font-semibold hover:text-black mb-4 border-b border-zinc-300 pb-0.5"
           >
             {expanded ? 'Свернуть' : hasDetails ? presentation.detailsLabel : isPublic && theme ? presentation.actionLabel : 'Подробнее'}
-          </button>
-        )}
+          </button>}
+          <PublicationSpeechEnabled.Consumer>{enabled => enabled && (
+            <PublicationSpeechButton title={lead.title ?? ''} body={lead.rawText ?? ''} contactHidden={shouldMask} emphasized={emphasizeSpeech} />
+          )}</PublicationSpeechEnabled.Consumer>
+        </div>
         <LeadEngagement value={lead.sourceEngagement} />
       </div>
       

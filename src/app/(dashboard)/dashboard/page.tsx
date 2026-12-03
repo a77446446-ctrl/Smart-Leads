@@ -8,6 +8,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { isApplicationThemeId, themePresentation, type ApplicationThemeId } from '@/lib/application-theme';
 import { knownLeadCity } from '@/lib/lead-location';
 import { readNewsFeedCache, writeNewsFeedCache } from '@/lib/news-feed-cache';
+import { redirectOnExpiredSession } from '@/lib/auth/browser-session';
 
 
 export default function DashboardPage() {
@@ -15,6 +16,7 @@ export default function DashboardPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const focusedLeadId = searchParams.get('lead');
+  const emphasizeSpeech = searchParams.get('listen') === '1';
   const newsCacheUserId = focusedLeadId ? null : user?.id ?? null;
   const [leads, setLeads] = useState<any[]>(() =>
     newsCacheUserId && user?.applicationTheme === 'news' ? readNewsFeedCache(newsCacheUserId) : [],
@@ -37,13 +39,8 @@ export default function DashboardPage() {
     try {
       if (showLoading) setLoading(true);
       const leadQuery = focusedLeadId ? `&leadId=${encodeURIComponent(focusedLeadId)}` : '';
-      const response = await fetch(`/api/leads?status=NEW&take=200${leadQuery}`, { signal: AbortSignal.timeout(12000) });
-      if (response.status === 401) {
-        if (newsCacheUserId) writeNewsFeedCache(newsCacheUserId, []);
-        setLeads([]);
-        setLoadError('Сессия истекла. Войдите снова, чтобы открыть ленту.');
-        return;
-      }
+      const response = await fetch(`/api/leads?status=NEW&take=200${leadQuery}`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+      if (redirectOnExpiredSession(response)) return;
       if (!response.ok) throw new Error(`Сервер вернул ${response.status}`);
       const data = await response.json();
       if (!Array.isArray(data)) throw new Error('Сервер вернул неожиданный формат ленты.');
@@ -84,6 +81,7 @@ export default function DashboardPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId })
       });
+      if (redirectOnExpiredSession(res)) return;
       const data = await res.json();
       if (data.error) {
         if (data.code === 'INSUFFICIENT_BALANCE') {
@@ -220,7 +218,8 @@ export default function DashboardPage() {
           <div className="flex justify-center py-20"><Loader2 className="animate-spin text-accent" size={32} /></div>
         ) : filteredLeads.length > 0 ? (
           filteredLeads.map((lead) => (
-            <LeadCard key={lead.id} lead={lead} onBuy={handleBuyLead} highlighted={lead.id === focusedLeadId} feedTheme={theme} />
+            <LeadCard key={lead.id} lead={lead} onBuy={handleBuyLead} highlighted={lead.id === focusedLeadId}
+              emphasizeSpeech={emphasizeSpeech && lead.id === focusedLeadId} feedTheme={theme} />
           ))
         ) : !loadError && (
           <div className="text-center py-20 text-zinc-500">

@@ -22,6 +22,7 @@ interface TelegramLoginState {
   nonce: string;
   verifier: string;
   exp: number;
+  destination?: string;
 }
 
 interface TelegramIdTokenClaims {
@@ -118,7 +119,7 @@ export function getTelegramOidcConfig(): TelegramOidcConfig {
   };
 }
 
-export function createTelegramLoginRequest(config = getTelegramOidcConfig()): {
+export function createTelegramLoginRequest(config = getTelegramOidcConfig(), destination?: string): {
   authorizationUrl: string;
   stateCookie: string;
 } {
@@ -127,6 +128,7 @@ export function createTelegramLoginRequest(config = getTelegramOidcConfig()): {
     nonce: encodeBase64Url(randomBytes(32)),
     verifier: encodeBase64Url(randomBytes(48)),
     exp: Math.floor(Date.now() / 1000) + LOGIN_TTL_SECONDS,
+    destination,
   };
   const payload = encodeBase64Url(JSON.stringify(state));
   const signature = encodeBase64Url(createHmac('sha256', readSessionSecret()).update(payload).digest());

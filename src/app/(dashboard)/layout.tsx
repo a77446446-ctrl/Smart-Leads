@@ -9,52 +9,95 @@ import { PaymentReturnWatcher } from '@/components/payments/PaymentReturnWatcher
 import { useUser } from '@/store/useUser';
 import type { User } from '@/types';
 import { Logo } from '@/components/Logo';
+import { redirectOnExpiredSession } from '@/lib/auth/browser-session';
+import { PublicationSpeechEnabled } from '@/components/cards/PublicationSpeechButton';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const { user, setUser, logout } = useUser();
+  const { user, setUser } = useUser();
   const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    let checking = false;
+
+    const checkSession = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const response = await fetch('/api/profile', {
+          cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+        });
+        if (!controller.signal.aborted) redirectOnExpiredSession(response);
+      } catch {
+        // При следующем обращении к серверу проверка повторится.
+      } finally {
+        checking = false;
+      }
+    };
+
+    const checkWhenVisible = () => {
+      if (!document.hidden && useUser.getState().isAuthenticated) void checkSession();
+    };
+    const checkAfterRestore = (event: PageTransitionEvent) => {
+      if (event.persisted) checkWhenVisible();
+    };
 
     const loadUser = async () => {
       try {
-        const profileResponse = await fetch('/api/profile', { cache: 'no-store' });
-        if (!profileResponse.ok) throw new Error('UNAUTHORIZED');
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
+        const profileResponse = await fetch('/api/profile', { cache: 'no-store', signal });
+        if (controller.signal.aborted || redirectOnExpiredSession(profileResponse)) return;
+        if (!profileResponse.ok) throw new Error('Не удалось загрузить профиль');
         const profile = await profileResponse.json() as User;
 
         if (profile.role === 'user') {
-          const acceptanceResponse = await fetch('/api/legal/acceptance', { cache: 'no-store' });
+          const acceptanceResponse = await fetch('/api/legal/acceptance', { cache: 'no-store', signal });
+          if (controller.signal.aborted || redirectOnExpiredSession(acceptanceResponse)) return;
           if (!acceptanceResponse.ok) throw new Error('LEGAL_STATUS_UNAVAILABLE');
           const acceptance = await acceptanceResponse.json() as { accepted?: boolean };
+          if (controller.signal.aborted) return;
           if (!acceptance.accepted) {
-            if (active) setUser(null);
+            setUser(null);
             const next = `${window.location.pathname}${window.location.search}`;
             router.replace(`/consent?next=${encodeURIComponent(next)}`);
             return;
           }
         }
 
-        if (active) setUser(profile);
+        if (!controller.signal.aborted) setUser(profile);
       } catch {
-        if (!active) return;
-        logout();
-        router.replace('/login');
+        if (!controller.signal.aborted) setAuthError(true);
       } finally {
-        if (active) setAuthLoading(false);
+        if (!controller.signal.aborted) setAuthLoading(false);
       }
     };
 
     void loadUser();
-    return () => { active = false; };
-  }, [logout, router, setUser]);
+    document.addEventListener('visibilitychange', checkWhenVisible);
+    window.addEventListener('pageshow', checkAfterRestore);
+    return () => {
+      controller.abort();
+      document.removeEventListener('visibilitychange', checkWhenVisible);
+      window.removeEventListener('pageshow', checkAfterRestore);
+    };
+  }, [router, setUser]);
   useEffect(() => {
     const handleScroll = () => setShowScrollTop(window.scrollY > 300);
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
+
+  if (authError) {
+    return (
+      <div role="alert" className="min-h-screen flex flex-col gap-4 items-center justify-center bg-[#efefef] p-6 text-center text-black">
+        <p>Не удалось загрузить данные. Попробуйте ещё раз.</p>
+        <button type="button" className="border border-black bg-white px-4 py-2 font-bold" onClick={() => window.location.reload()}>Повторить</button>
+      </div>
+    );
+  }
 
   if (authLoading || !user) {
     return (
@@ -77,7 +120,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         )}
       </header>
 
-      <main className="px-6 py-6 max-w-2xl mx-auto">{children}</main>
+      <PublicationSpeechEnabled.Provider value={user.publicationSpeechEnabled !== false}>
+        <main className="px-6 py-6 max-w-2xl mx-auto">{children}</main>
+      </PublicationSpeechEnabled.Provider>
       <LegalFooter />
       <PaymentReturnWatcher />
 

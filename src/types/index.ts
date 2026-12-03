@@ -13,6 +13,7 @@ export interface User {
   bot_available: boolean;
   monetizationEnabled?: boolean;
   applicationTheme?: string | null;
+  publicationSpeechEnabled?: boolean;
   created_at: string;
 }
 

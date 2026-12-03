@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
+import { PublicationSpeechSetting } from '@/components/PublicationSpeechSetting';
 
 type Category = { id: string; name: string; capturePhotos?: boolean; captureVideos?: boolean; showReactions?: boolean };
 type SavedMediaState = { photos: boolean; videos: boolean; reactions: boolean };
@@ -189,5 +190,6 @@ export function CategoryMediaSettings({ categories, fallbackName, enabled, onSav
       {busy ? 'Сохранение…' : unchanged ? 'Сохранено' : selectedCategories.length > 1 ? `Применить (${selectedCategories.length})` : 'Сохранить медиа'}
     </button>
     {notice && <p role="status" className="text-sm text-white">{notice}</p>}
+    <PublicationSpeechSetting />
   </section>;
 }

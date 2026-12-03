@@ -140,6 +140,56 @@ function loadComponent(relative, overrides = {}) {
 const { LeadText } = loadComponent('src/components/ui/LeadText.tsx');
 const { LeadCard } = loadComponent('src/components/cards/LeadCard.tsx');
 
+test('озвучка скрывает контакты и читает повторяющийся заголовок один раз', () => {
+  const { publicationSpeechText } = require(path.join(root, 'src/lib/publication-speech.ts'));
+  const body = 'Нужен водитель:\nТелефон +7 999 123-45-67 или @worker\nОплата 5000 рублей.';
+  const restricted = publicationSpeechText('Нужен водитель', body, true);
+  assert.equal((restricted.match(/Нужен водитель/g) || []).length, 1);
+  assert.match(restricted, /Оплата 5000 рублей/);
+  assert.doesNotMatch(restricted, /999|@worker|контакт скрыт/i);
+  assert.match(publicationSpeechText('Нужен водитель', body, false), /999/);
+});
+
+test('озвучка выбирает локальный русский голос, прерывает другую карточку и сообщает об ошибке', t => {
+  const { playPublicationSpeech } = require(path.join(root, 'src/lib/publication-speech.ts'));
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const calls = [];
+  const completed = [];
+  let voices = [{ lang: 'ru-RU', localService: false }, { lang: 'ru-RU', localService: true }];
+  const speechSynthesis = {
+    getVoices: () => voices,
+    speak: utterance => { calls.push(utterance); utterance.onstart(); },
+    cancel: () => { calls.push('остановка'); },
+  };
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { speechSynthesis, SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } } },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else delete globalThis.window;
+  });
+
+  const longText = 'Длинная публикация с подробностями. '.repeat(14);
+  const stop = playPublicationSpeech(longText, error => completed.push(error));
+  assert.equal(typeof stop, 'function');
+  const first = calls[0];
+  assert.ok(first.text.length < longText.length);
+  assert.equal(first.voice.localService, true);
+  first.onend();
+  assert.equal(calls.length, 2);
+  playPublicationSpeech('Другая карточка', error => completed.push(error));
+  assert.equal(calls[2], 'остановка');
+  assert.deepEqual(completed, [undefined]);
+  calls[1].onerror();
+  assert.deepEqual(completed, [undefined]);
+  calls[3].onerror();
+  assert.deepEqual(completed, [undefined, 'failed']);
+  voices = voices.slice(0, 1);
+  assert.equal(playPublicationSpeech('Публикация', error => completed.push(error)), null);
+  assert.equal(completed.at(-1), 'voice');
+});
+
 test('профиль сохраняет два прямоугольника, подписи и иконки соответствуют теме', () => {
   let applicationTheme;
   const { default: ProfilePage } = loadComponent('src/app/(dashboard)/profile/page.tsx', {

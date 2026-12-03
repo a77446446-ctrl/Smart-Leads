@@ -3,6 +3,7 @@ import { AuthenticationError, requireCurrentUser, serializeCurrentUser } from '@
 import { APPLICATION_THEME_SETTING_KEY, isApplicationThemeId } from '@/lib/application-theme';
 import { buildMaxBotLink } from '@/lib/max-bot';
 import { prisma } from '@/lib/prisma';
+import { PUBLICATION_SPEECH_SETTING_KEY } from '@/lib/publication-speech-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,14 +11,15 @@ export async function GET() {
   try {
     const user = serializeCurrentUser(await requireCurrentUser());
     const settings = await prisma.setting.findMany({
-      where: { key: { in: ['maks_monetization_enabled', APPLICATION_THEME_SETTING_KEY] } },
+      where: { key: { in: ['maks_monetization_enabled', APPLICATION_THEME_SETTING_KEY, PUBLICATION_SPEECH_SETTING_KEY] } },
       select: { key: true, value: true },
     });
     const map = new Map(settings.map((item) => [item.key, item.value]));
     const monetizationEnabled = map.get('maks_monetization_enabled') !== 'false';
     const rawTheme = map.get(APPLICATION_THEME_SETTING_KEY);
     const applicationTheme = isApplicationThemeId(rawTheme) ? rawTheme : null;
-    return NextResponse.json({ ...user, monetizationEnabled, applicationTheme });
+    const publicationSpeechEnabled = map.get(PUBLICATION_SPEECH_SETTING_KEY) !== 'false';
+    return NextResponse.json({ ...user, monetizationEnabled, applicationTheme, publicationSpeechEnabled });
   } catch (error) {
     if (error instanceof AuthenticationError) {
       return NextResponse.json({ error: error.message }, { status: 401 });

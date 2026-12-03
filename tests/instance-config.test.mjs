@@ -51,6 +51,32 @@ test('секреты клиента шифруются, не раскрываю�
   assert.equal(decryptInstanceValue(encryptInstanceValue('', master), master), '');
 });
 
+test('администратор получает ссылку на вход для MAX из публичной конфигурации сервера', async () => {
+  let allowed = true;
+  let origin = 'https://client.example';
+  const { GET } = loadTs('src/app/api/admin/instance-config/route.ts', {
+    'next/server': { NextResponse: Response },
+    '@/lib/auth/admin-guard': { adminGuard: async () => allowed ? null : new Response(null, { status: 403 }) },
+    '@/lib/instance-config': { publicInstanceConfig: () => ({ MAX_BOT_TOKEN: { configured: true, value: '' } }) },
+    '@/lib/bounded-json': {},
+    '@/lib/same-app-origin': {},
+    '@/lib/app-origin': { getAppOrigin: () => {
+      if (!origin) throw new Error('Публичный адрес не задан');
+      return origin;
+    } },
+  });
+
+  const configured = await GET();
+  assert.equal(configured.headers.get('X-Max-Mini-App-Url'), 'https://client.example/login');
+  assert.deepEqual(await configured.json(), { MAX_BOT_TOKEN: { configured: true, value: '' } });
+  origin = '';
+  const missing = await GET();
+  assert.equal(missing.status, 200);
+  assert.equal(missing.headers.get('X-Max-Mini-App-Url'), null);
+  allowed = false;
+  assert.equal((await GET()).status, 403);
+});
+
 test('самозанятый указывает реальные имя, ИНН и контакты без ОГРНИП и юридического адреса', () => {
   const values = {
     LEGAL_OPERATOR_NAME: 'Иванов Иван', LEGAL_TAX_ID: '123456789012',
@@ -119,10 +145,12 @@ test('поля интеграций связаны с видимыми подс�
       assert.match(html, new RegExp(`id="${key}-hint"[^>]+>[^<]+`));
     }
   }
-  for (const id of ['max-webhook', 'max-discovery', 'max-refresh', 'max-category', 'max-enabled', 'max-channel', 'max-kind', 'telegram-test', 'telegram-check']) {
+  for (const id of ['max-check', 'max-webhook', 'max-discovery', 'max-refresh', 'max-category', 'max-enabled', 'max-channel', 'max-kind', 'telegram-test', 'telegram-check']) {
     assert.ok(html.includes(`aria-describedby="${id}-hint"`));
     assert.ok(html.includes(`id="${id}-hint"`));
   }
   assert.match(html, /id="MAX_BOT_USERNAME"[^>]*placeholder="example_bot"[^>]*value=""/);
   assert.match(html, /id="MAX_WEBHOOK_SECRET-hint"[^>]*>[^<]*32–64 случайных символа/);
+  assert.match(html, /обязательная настройка перед первым входом/);
+  assert.ok(html.indexOf('Проверить связь с MAX') < html.indexOf('Начать обнаружение'));
 });

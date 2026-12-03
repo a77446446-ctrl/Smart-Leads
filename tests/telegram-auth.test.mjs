@@ -3,9 +3,12 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { loadTs } from './helpers/load-ts.mjs';
+import * as publicationLinks from '../src/lib/publication-links.ts';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const originalEnv = { ...process.env };
+const publicationId = 'c2f58188-b3b2-4975-8c81-7c00000df55a';
+const listenPath = publicationLinks.publicationPath(publicationId, true);
 
 function loadTelegramAuth() {
   return loadTs('src/lib/auth/telegram-oidc.ts', { 'server-only': {}, '@/lib/app-origin': loadTs('src/lib/app-origin.ts', {}), '@/lib/auth/telegram-http': loadTs('src/lib/auth/telegram-http.ts', { 'server-only': {} }) });
@@ -90,7 +93,7 @@ test('маршруты Telegram используют серверный code flo
   assert.match(login, /Войти через Telegram/);
   assert.match(login, /\/api\/auth\/telegram\/start/);
   assert.doesNotMatch(login, /href="\/api\/auth\/telegram\/start"\s+aria-disabled/);
-  assert.match(login, /href="\/api\/auth\/telegram\/start\?manual=1"/);
+  assert.match(login, /\/api\/auth\/telegram\/start\?manual=1/);
   assert.match(start, /createTelegramLoginRequest/);
   assert.match(callback, /exchangeTelegramAuthorizationCode/);
   assert.match(callback, /verifyTelegramIdToken/);
@@ -145,6 +148,7 @@ test('начало входа и ошибка настройки возвращ�
   const route = loadTs('src/app/api/auth/telegram/start/route.ts', {
     '@/lib/app-origin': appOrigin,
     '@/lib/auth/telegram-oidc': auth,
+    '@/lib/publication-links': publicationLinks,
   });
   const request = new Request('http://localhost:3000/api/auth/telegram/start');
   const response = await route.GET(request);
@@ -161,8 +165,9 @@ test('ручной вход Telegram показывает прямую ссыл�
   const route = loadTs('src/app/api/auth/telegram/start/route.ts', {
     '@/lib/app-origin': appOrigin,
     '@/lib/auth/telegram-oidc': auth,
+    '@/lib/publication-links': publicationLinks,
   });
-  const response = await route.GET(new Request('http://localhost:3000/api/auth/telegram/start?manual=1'));
+  const response = await route.GET(new Request(`http://localhost:3000/api/auth/telegram/start?manual=1&next=${encodeURIComponent(listenPath)}`));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('location'), null);
   assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -176,6 +181,7 @@ test('ручной вход Telegram показывает прямую ссыл�
   const cookie = response.cookies.get('telegram_login_state');
   assert.ok(cookie?.httpOnly && cookie.secure && cookie.sameSite === 'lax');
   const state = auth.verifyTelegramLoginState(cookie.value, url.searchParams.get('state'));
+  assert.equal(state.destination, listenPath);
   assert.equal(url.searchParams.get('code_challenge'), createHash('sha256').update(state.verifier).digest('base64url'));
   assert.doesNotMatch(html, /telegram-client-secret-value/);
 });
@@ -187,6 +193,7 @@ test('callback Telegram сохраняет сессию и возвращает 
   for (const [role, existing] of [['ADMIN', false], ['ADMIN', true], ['USER', false], ['USER', true]]) {
     let blocked = false;
     let failExchange = false;
+    let destination;
     const user = { id: 'test-user', role };
     const store = {
       setting: { findUnique: async () => ({ value: 'false' }) },
@@ -198,6 +205,7 @@ test('callback Telegram сохраняет сессию и возвращает 
     const route = loadTs('src/app/api/auth/telegram/callback/route.ts', {
       '@/lib/app-origin': appOrigin,
       '@/lib/auth/admin-config': { isConfiguredAdminTelegramId: () => role === 'ADMIN' },
+      '@/lib/publication-links': publicationLinks,
       '@/lib/auth/session': {
         createSessionToken: async (id, sessionRole) => {
           assert.equal(id, user.id);
@@ -208,7 +216,7 @@ test('callback Telegram сохраняет сессию и возвращает 
       },
       '@/lib/auth/telegram-oidc': {
         ...auth,
-        verifyTelegramLoginState: () => ({ verifier: 'test', nonce: 'test' }),
+        verifyTelegramLoginState: () => ({ verifier: 'test', nonce: 'test', destination }),
         exchangeTelegramAuthorizationCode: async () => {
           if (failExchange) throw new Error('Ошибка обмена кода');
           return 'test-id-token';
@@ -221,9 +229,14 @@ test('callback Telegram сохраняет сессию и возвращает 
       headers: { host: 'attacker.example', 'x-forwarded-host': 'attacker.example' },
     });
     const success = await route.GET(request);
-    assert.equal(success.headers.get('location'), 'https://client.example/' + (role === 'ADMIN' ? 'admin' : 'dashboard'));
+    assert.equal(success.headers.get('location'), 'https://client.example/dashboard');
     assert.equal(success.cookies.get('session')?.value, 'test-session-token');
     assert.equal(success.cookies.get('telegram_login_state')?.value, '');
+    destination = listenPath;
+    assert.equal((await route.GET(request)).headers.get('location'), 'https://client.example' + listenPath);
+    destination = 'https://attacker.example/';
+    assert.equal((await route.GET(request)).headers.get('location'), 'https://client.example/dashboard');
+    destination = undefined;
     const cancelled = await route.GET(new NextRequest('http://localhost:3000/api/auth/telegram/callback?error=access_denied'));
     assert.equal(cancelled.headers.get('location'), 'https://client.example/login?error=telegram_cancelled');
     blocked = true;
@@ -242,11 +255,15 @@ test('middleware и ошибка MAX сохраняют публичный до�
   const { NextRequest } = await import('next/server.js');
   let session = null;
   const middleware = loadTs('src/middleware.ts', {
+    '@/lib/publication-links': publicationLinks,
     '@/lib/app-origin': appOrigin,
     '@/lib/auth/session': { sessionCookie: { name: 'session' }, verifySessionToken: async () => session },
   }).middleware;
   const request = new NextRequest('http://localhost:3000/admin');
   assert.equal((await middleware(request)).headers.get('location'), 'https://client.example/login?next=%2Fadmin');
+  const speechRequest = new NextRequest('http://localhost:3000' + listenPath);
+  const login = await middleware(speechRequest);
+  assert.equal(new URL(login.headers.get('location')).searchParams.get('next'), listenPath);
   session = { role: 'USER' };
   assert.equal((await middleware(request)).headers.get('location'), 'https://client.example/dashboard');
   session = { role: 'ADMIN' };
@@ -254,9 +271,12 @@ test('middleware и ошибка MAX сохраняют публичный до�
   let maxConfig = { token: '', username: '' };
   const max = loadTs('src/app/api/auth/max-link/route.ts', {
     '@/lib/app-origin': appOrigin,
+    '@/lib/publication-links': publicationLinks,
     '@/lib/instance-config': { readMaxLoginConfig: async () => maxConfig },
   });
   assert.equal((await max.GET(request)).headers.get('location'), 'https://client.example/login?error=max_not_configured');
   maxConfig = { token: 'test-token', username: 'example_bot' };
   assert.equal((await max.GET(request)).headers.get('location'), 'https://max.ru/example_bot?startapp');
+  const maxSpeech = await max.GET(new NextRequest(`http://localhost:3000/api/auth/max-link?next=${encodeURIComponent(listenPath)}`));
+  assert.equal(maxSpeech.headers.get('location'), `https://max.ru/example_bot?startapp=listen_${publicationId}`);
 });

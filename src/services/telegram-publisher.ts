@@ -4,11 +4,13 @@ import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import type { Prisma } from '@prisma/client';
 import { getAppOrigin } from '@/lib/app-origin';
+import { getBranding } from '@/lib/branding-server';
 import { hasValidImageSignature, MAX_IMAGE_BYTES } from '@/lib/image-upload';
 import { readTelegramPublishingConfig } from '@/lib/instance-config';
 import { MAX_LEAD_PHOTOS, mediaPath } from '@/lib/lead-media';
 import { prisma } from '@/lib/prisma';
 import { sendTelegramPublication, telegramPublicationMessage, TelegramPublishError } from '@/lib/telegram-bot-publishing';
+import { readPublicationSpeechEnabled } from '@/lib/publication-speech-config';
 import { isTelegramBotToken, isTelegramGroupId } from '@/lib/telegram-publishing-settings';
 
 const INTERVAL_MS = 4_000;
@@ -104,8 +106,10 @@ export async function publishNextTelegramLead() {
   const claim = await claimPublication(config.chatId, config.themes);
   if (!claim) return;
 
-  const message = telegramPublicationMessage(claim.lead, origin);
-  const photo = await readPublicationPhoto(claim.lead);
+  const [branding, photo, speechEnabled] = await Promise.all([
+    getBranding(), readPublicationPhoto(claim.lead), readPublicationSpeechEnabled().catch(() => false),
+  ]);
+  const message = telegramPublicationMessage(claim.lead, origin, branding.name, speechEnabled);
   let failure: TelegramPublishError | null = null;
   try {
     await sendTelegramPublication(config.token, config.chatId, message, photo);

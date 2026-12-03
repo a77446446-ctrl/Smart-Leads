@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAppOrigin } from '@/lib/app-origin';
 import { createTelegramLoginRequest, telegramLoginStateCookie } from '@/lib/auth/telegram-oidc';
+import { publicationLoginTarget } from '@/lib/publication-links';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,9 +31,11 @@ function manualTelegramLogin(authorizationUrl: string) {
 }
 
 export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const destination = publicationLoginTarget(searchParams.get('next'));
   try {
-    const login = createTelegramLoginRequest();
-    const response = new URL(request.url).searchParams.get('manual') === '1'
+    const login = createTelegramLoginRequest(undefined, destination ?? undefined);
+    const response = searchParams.get('manual') === '1'
       ? manualTelegramLogin(login.authorizationUrl)
       : NextResponse.redirect(login.authorizationUrl);
     response.headers.set('Cache-Control', 'no-store');
@@ -43,6 +46,8 @@ export async function GET(request: Request) {
     return response;
   } catch (error) {
     console.error('[TELEGRAM AUTH START]', error instanceof Error ? error.message : error);
-    return NextResponse.redirect(new URL('/login?error=telegram_not_configured', getAppOrigin(request.url)));
+    const login = new URL('/login?error=telegram_not_configured', getAppOrigin(request.url));
+    if (destination) login.searchParams.set('next', destination);
+    return NextResponse.redirect(login);
   }
 }

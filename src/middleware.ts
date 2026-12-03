@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAppOrigin } from '@/lib/app-origin';
 import { sessionCookie, verifySessionToken } from '@/lib/auth/session';
+import { publicationLoginTarget } from '@/lib/publication-links';
 
 const ADMIN_CRON_PATH = '/api/admin/parser/cron';
 
@@ -16,7 +17,8 @@ export async function middleware(request: NextRequest) {
   if (!session) {
     if (isApi) return apiError('Требуется авторизация через MAX', 401);
     const loginUrl = new URL('/login', getAppOrigin(request.url));
-    loginUrl.searchParams.set('next', request.nextUrl.pathname);
+    const { pathname, search } = request.nextUrl;
+    loginUrl.searchParams.set('next', publicationLoginTarget(pathname + search) ?? pathname);
     return NextResponse.redirect(loginUrl);
   }
 

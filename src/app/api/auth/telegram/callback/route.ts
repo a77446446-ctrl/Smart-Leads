@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAppOrigin } from '@/lib/app-origin';
 import { isConfiguredAdminTelegramId } from '@/lib/auth/admin-config';
+import { publicationLoginTarget } from '@/lib/publication-links';
 import { createSessionToken, sessionCookie, type SessionRole } from '@/lib/auth/session';
 import {
   exchangeTelegramAuthorizationCode,
@@ -144,7 +145,8 @@ export async function GET(request: NextRequest) {
 
     const role: SessionRole = user.role === 'ADMIN' ? 'ADMIN' : 'USER';
     const token = await createSessionToken(user.id, role);
-    const response = NextResponse.redirect(new URL(role === 'ADMIN' ? '/admin' : '/dashboard', getAppOrigin(request.url)));
+    const destination = publicationLoginTarget(state.destination) ?? '/dashboard';
+    const response = NextResponse.redirect(new URL(destination, getAppOrigin(request.url)));
     response.cookies.set(sessionCookie.name, token, {
       ...sessionCookie.options,
       maxAge: sessionCookie.maxAge,

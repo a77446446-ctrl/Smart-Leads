@@ -6,6 +6,8 @@ import { cleanLeadText } from '@/lib/lead-content';
 import { knownLeadCity } from '@/lib/lead-location';
 import { redactContactInfo, removeNewsContacts } from '@/lib/redact-contact';
 import { isTelegramBotToken, isTelegramGroupId } from '@/lib/telegram-publishing-settings';
+import { DEFAULT_BRANDING } from '@/lib/branding';
+import { publicationPath } from '@/lib/publication-links';
 
 const MESSAGE_LIMIT = 4096;
 const CAPTION_LIMIT = 1024;
@@ -34,7 +36,7 @@ function truncate(text: string, limit: number) {
   return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…';
 }
 
-export function telegramPublicationMessage(lead: Publication, origin: string) {
+export function telegramPublicationMessage(lead: Publication, origin: string, appName = DEFAULT_BRANDING.name, speechEnabled = true) {
   const isPublic = lead.accessMode === 'PUBLIC';
   const isNews = isPublic && (lead.publicationTheme ?? lead.category.theme) === 'news';
   const prepare = isPublic ? isNews ? removeNewsContacts : (text: string) => text.trim() : redactContactInfo;
@@ -48,8 +50,8 @@ export function telegramPublicationMessage(lead: Publication, origin: string) {
   }
   const city = knownLeadCity(lead.city);
   const header = [title, truncate(lead.category.name, 100), city && truncate(prepare(city), 100)].filter(Boolean).join('\n');
-  const footer = isPublic ? '' : '\n\nКонтакт доступен в Smart Leads.';
-  const notice = '\n\nПолный текст доступен в Smart Leads.';
+  const footer = `\n\n🔷 Официальное приложение «${appName}»\n${isPublic ? 'Подробности и подписки — по кнопке ниже.' : 'Контакт, подробности и подписки — в приложении.'}`;
+  const notice = `\n\nПолный текст доступен в ${appName}.`;
   const formatBody = (limit: number, newline = '\n') => {
     const normalizeLines = (text: string) => text.replace(/\r\n?|\n/g, newline);
     const prefix = normalizeLines(header);
@@ -61,13 +63,12 @@ export function telegramPublicationMessage(lead: Publication, origin: string) {
     const body = paragraphs.length > space ? truncate(paragraphs, space - readMore.length) + readMore : paragraphs;
     return prefix + (body ? separator + body : '') + suffix;
   };
-  const url = new URL('/dashboard', origin);
-  url.searchParams.set('lead', lead.id);
   return {
     text: formatBody(MESSAGE_LIMIT),
     caption: formatBody(CAPTION_LIMIT, '\r\n'),
     entities: [{ type: 'bold', offset: 0, length: title.length }],
-    button: { text: isNews ? 'Открыть новость' : 'Открыть в Smart Leads', url: url.href },
+    button: { text: isNews ? 'Открыть новость' : 'Открыть приложение', url: new URL(publicationPath(lead.id), origin).href, style: 'primary' },
+    speechButton: speechEnabled ? { text: '🔊 Озвучка', url: new URL(publicationPath(lead.id, true), origin).href } : null,
   };
 }
 
@@ -163,7 +164,7 @@ export async function sendTelegramPublication(
   const content = typeof message === 'string' ? { text: message } : {
     text: message.text,
     entities: message.entities,
-    reply_markup: { inline_keyboard: [[message.button]] },
+    reply_markup: { inline_keyboard: message.speechButton ? [[message.button], [message.speechButton]] : [[message.button]] },
   };
   if (photo && typeof message !== 'string') {
     const form = new FormData();

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { loadTs } from './helpers/load-ts.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -29,6 +30,31 @@ test('профиль доступен обычному пользователю 
   assert.match(profile, /role="switch"/);
   assert.match(profile, /setNotifyEnabled\(enabled\)/);
   assert.match(profile, /setNotifyEnabled\(previousValue\)/);
+});
+
+test('истёкшая сессия очищает локальные данные и открывает вход один раз', t => {
+  const actions = [];
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { location: { pathname: '/dashboard', search: '', replace: url => actions.push(url) } },
+  });
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else delete globalThis.window;
+  });
+
+  const { redirectOnExpiredSession } = loadTs('src/lib/auth/browser-session.ts', {
+    '@/lib/news-feed-cache': { writeNewsFeedCache: (userId, news) => actions.push({ userId, news }) },
+    '@/lib/publication-links': loadTs('src/lib/publication-links.ts', {}),
+    '@/store/useUser': { useUser: { getState: () => ({ user: { id: 'reader' }, logout: () => actions.push('выход') }) } },
+  });
+
+  for (const status of [200, 403, 503]) assert.equal(redirectOnExpiredSession(new Response(null, { status })), false);
+  assert.deepEqual(actions, []);
+  assert.equal(redirectOnExpiredSession(new Response(null, { status: 401 })), true);
+  assert.equal(redirectOnExpiredSession(new Response(null, { status: 401 })), true);
+  assert.deepEqual(actions, [{ userId: 'reader', news: [] }, 'выход', '/login?error=session_expired']);
 });
 
 test('обычный пользователь принимает документы до доступа к приложению, администратор освобождён', () => {

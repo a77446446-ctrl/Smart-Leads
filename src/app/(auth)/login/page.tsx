@@ -8,16 +8,17 @@ import { useUser } from '@/store/useUser';
 import type { User } from '@/types';
 import { Logo } from '@/components/Logo';
 import { useBranding, useDisplayBrandName } from '@/components/BrandingProvider';
+import { PUBLICATION_ID_PATTERN, publicationLoginTarget, publicationPath } from '@/lib/publication-links';
+
+const maxLaunchPattern = new RegExp(`^(lead|listen|purchase)_(${PUBLICATION_ID_PATTERN})$`, 'i');
+
 function startDestination(initData?: string): string {
   const startParam = initData ? new URLSearchParams(initData).get('start_param') : null;
-  const fallbackParam = typeof window === 'undefined'
-    ? null
-    : new URLSearchParams(window.location.search).get('WebAppStartParam');
-  const payload = startParam || fallbackParam || '';
-  const match = /^(lead|purchase)_([0-9a-f]{8}-[0-9a-f-]{27,36})$/i.exec(payload);
-  if (!match) return '/dashboard';
-  const leadId = encodeURIComponent(match[2]);
-  return match[1] === 'purchase' ? `/my-leads?lead=${leadId}` : `/dashboard?lead=${leadId}`;
+  const search = new URLSearchParams(window.location.search);
+  const match = maxLaunchPattern.exec(startParam || search.get('WebAppStartParam') || '');
+  if (!match) return publicationLoginTarget(search.get('next')) ?? '/dashboard';
+  const action = match[1].toLowerCase();
+  return action === 'purchase' ? `/my-leads?lead=${encodeURIComponent(match[2])}` : publicationPath(match[2], action === 'listen');
 }
 async function destinationAfterLegal(user: User, destination: string): Promise<string> {
   if (user.role === 'admin') return destination;
@@ -35,6 +36,7 @@ export default function LoginPage() {
   const [checkingSession, setCheckingSession] = useState(true);
   const [error, setError] = useState('');
   const [isInsideMax, setIsInsideMax] = useState<boolean | null>(null);
+  const [nextQuery, setNextQuery] = useState('');
   const telegramDialog = useRef<HTMLDialogElement>(null);
   const [telegramLinkCopied, setTelegramLinkCopied] = useState(false);
   const [telegramManualLink, setTelegramManualLink] = useState('');
@@ -48,9 +50,13 @@ export default function LoginPage() {
     // If not, we might still be inside MAX but just opened it without initData? 
     // Usually WebApp.initData is always there in a mini app.
     setIsInsideMax(!!window.WebApp?.initData);
-    const loginError = new URLSearchParams(window.location.search).get('error');
+    const loginParams = new URLSearchParams(window.location.search);
+    const destination = publicationLoginTarget(loginParams.get('next'));
+    if (destination) setNextQuery(`?next=${encodeURIComponent(destination)}`);
+    const loginError = loginParams.get('error');
     if (loginError) {
       const messages: Record<string, string> = {
+        session_expired: 'Сессия истекла. Войдите снова, чтобы открыть ленту.',
         max_not_configured: 'Не удалось войти через MAX: бот пока не настроен владельцем приложения.',
         telegram_not_configured: 'Не удалось войти через Telegram: нужны Client ID и Client Secret из BotFather.',
         telegram_cancelled: 'Вход через Telegram отменён.',
@@ -116,7 +122,7 @@ export default function LoginPage() {
   };
 
   const copyLoginLink = async () => {
-    const link = new URL('/login', window.location.origin).href;
+    const link = new URL(`/login${nextQuery}`, window.location.origin).href;
     try {
       await navigator.clipboard.writeText(link);
       setTelegramManualLink('');
@@ -178,7 +184,7 @@ export default function LoginPage() {
 
         {isInsideMax === false && (
           <a
-            href="/api/auth/max-link"
+            href={`/api/auth/max-link${nextQuery}`}
             className="w-full bg-gradient-to-r from-[#27b9f5] via-[#386af5] to-[#8648dd] text-white border-2 border-black py-4 px-2 text-xs sm:text-sm font-black uppercase tracking-wider hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 text-center"
           >
             <Image src="/max-logo.png" alt="" width={24} height={24} className="shrink-0 rounded-[5px]" />
@@ -187,7 +193,7 @@ export default function LoginPage() {
         )}
 
         <a
-          href="/api/auth/telegram/start"
+          href={`/api/auth/telegram/start${nextQuery}`}
           onClick={showTelegramHelp}
           className="w-full bg-[#229ED9] text-white border-2 border-black py-4 px-2 text-xs sm:text-sm font-black uppercase tracking-wider hover:brightness-95 active:scale-[0.98] transition-all flex items-center justify-center gap-2 text-center"
         >
@@ -195,7 +201,7 @@ export default function LoginPage() {
           <span>Войти через Telegram</span>
         </a>
         <a
-          href="/api/auth/telegram/start?manual=1"
+          href={`/api/auth/telegram/start?manual=1${nextQuery ? `&${nextQuery.slice(1)}` : ''}`}
           className="block text-center text-xs text-zinc-600 underline"
         >
           Не открывается Telegram?
@@ -222,7 +228,7 @@ export default function LoginPage() {
             />
           )}
           {telegramLinkCopied && <p role="status" className="mt-2 text-sm">Ссылка скопирована</p>}
-          <a href="/api/auth/telegram/start" className="mt-3 block border border-black bg-[#229ED9] px-3 py-3 text-center text-sm font-bold text-white">
+          <a href={`/api/auth/telegram/start${nextQuery}`} className="mt-3 block border border-black bg-[#229ED9] px-3 py-3 text-center text-sm font-bold text-white">
             Продолжить в этом браузере
           </a>
           <button type="button" onClick={() => telegramDialog.current?.close()} className="mt-3 block w-full py-2 text-center text-sm underline">

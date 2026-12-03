@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 import { loadTs } from './helpers/load-ts.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (path) => readFile(new URL(path, root), 'utf8');
+const require = createRequire(import.meta.url);
 
 async function loadMaxBotModule() {
   const source = await read('src/lib/max-bot.ts');
@@ -30,6 +32,90 @@ test('MAX-ссылки мини-приложения и идентификато
   assert.equal(bot.normalizeMaxNumericId(Number.MAX_SAFE_INTEGER + 1), null);
   assert.equal(bot.normalizeMaxNumericId('9223372036854775808'), null);
   assert.throws(() => bot.buildMaxMiniAppLink('bad payload'));
+});
+
+test('MAX добавляет озвучку к анонсу по настройке и сохраняет отправку при её недоступности', async t => {
+  const previous = process.env.MAX_BOT_TOKEN;
+  process.env.MAX_BOT_TOKEN = 'token-for-test';
+  process.env.MAX_BOT_USERNAME = 'PoDelamBot';
+  t.after(() => {
+    if (previous === undefined) delete process.env.MAX_BOT_TOKEN;
+    else process.env.MAX_BOT_TOKEN = previous;
+  });
+  let enabled = true;
+  const bot = loadTs('src/lib/max-bot.ts', {
+    '@/lib/redact-contact': require('../src/lib/redact-contact.ts'),
+    '@/lib/lead-content': require('../src/lib/lead-content.ts'),
+    '@/lib/lead-title': require('../src/lib/lead-title.ts'),
+    '@/lib/publication-speech-config': { readPublicationSpeechEnabled: async () => {
+      if (enabled === null) throw new Error('Настройка недоступна');
+      return enabled;
+    } },
+  });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({ recipient: url.searchParams.toString(), payload: JSON.parse(init.body) });
+    return Response.json({ message: { body: { mid: 'max-message' } } });
+  });
+  const id = '11111111-1111-4111-8111-111111111111';
+  const teaser = bot.buildLeadTeaserMessage({ id, title: 'Водитель', rawText: 'Связь +7 999 123-45-67', city: 'Москва', price: 90,
+    category: { name: 'Работа', paymentMode: 'LEAD' } });
+  for (const [state, recipientType, recipient] of [[true, 'CHAT', '-42'], [false, 'USER', '42'], [null, 'CHAT', '-43']]) {
+    enabled = state;
+    assert.equal(await bot.sendMaxMessage(recipientType, recipient, teaser), 'max-message');
+  }
+  const [channel, user, fallback] = calls;
+  const buttons = ({ payload }) => payload.attachments[0].payload.buttons.flat();
+  assert.equal(channel.recipient, 'chat_id=-42');
+  assert.equal(user.recipient, 'user_id=42');
+  assert.match(channel.payload.text, /Официальное приложение Smart Leads/);
+  assert.doesNotMatch(channel.payload.text, /999 123/);
+  assert.equal(Object.hasOwn(channel.payload, 'leadSpeechUrl'), false);
+  assert.deepEqual(buttons(channel).map(button => button.url), [
+    `https://max.ru/PoDelamBot?startapp=lead_${id}`, `https://max.ru/PoDelamBot?startapp=listen_${id}`,
+  ]);
+  assert.deepEqual(buttons(user), buttons(channel).slice(0, 1));
+  assert.deepEqual(buttons(fallback), buttons(user));
+});
+
+test('переключатель озвучки по умолчанию включён и сохраняется только администратором своего сайта', async () => {
+  const settings = require('../src/lib/publication-speech-settings.ts');
+  let value;
+  let denied;
+  let writes = 0;
+  const prisma = { setting: {
+    findUnique: async () => value === undefined ? null : { value },
+    upsert: async ({ where, update }) => {
+      assert.equal(where.key, settings.PUBLICATION_SPEECH_SETTING_KEY);
+      value = update.value;
+      writes += 1;
+    },
+  } };
+  const config = loadTs('src/lib/publication-speech-config.ts', {
+    'server-only': {}, '@/lib/prisma': { prisma }, '@/lib/publication-speech-settings': settings,
+  });
+  const api = loadTs('src/app/api/admin/publication-speech/route.ts', {
+    '@/lib/auth/admin-guard': { adminGuard: async () => denied },
+    '@/lib/bounded-json': require('../src/lib/bounded-json.ts'),
+    '@/lib/prisma': { prisma },
+    '@/lib/publication-speech-config': config,
+    '@/lib/publication-speech-settings': settings,
+    '@/lib/same-app-origin': { isSameAppOrigin: request => request.headers.get('origin') === 'https://app.example' },
+  });
+  const post = (enabled, origin = 'https://app.example') => api.POST(new Request('https://app.example/api/admin/publication-speech', {
+    method: 'POST', headers: { origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+  }));
+  assert.deepEqual(await (await api.GET()).json(), { enabled: true });
+  denied = new Response(null, { status: 401 });
+  assert.equal((await api.GET()).status, 401);
+  assert.equal((await post(false)).status, 401);
+  denied = null;
+  assert.equal((await post(false, 'https://other.example')).status, 403);
+  assert.equal((await post('false')).status, 400);
+  assert.equal(writes, 0);
+  assert.deepEqual(await (await post(false)).json(), { enabled: false });
+  assert.deepEqual(await (await api.GET()).json(), { enabled: false });
+  assert.deepEqual(await (await post(true)).json(), { enabled: true });
 });
 
 test('администратор может включить webhook и обнаружить канал по событию MAX', async () => {

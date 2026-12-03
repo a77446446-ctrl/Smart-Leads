@@ -54,7 +54,7 @@ const groups: Array<{ title: string; description: string; fields: Definition[] }
     fields: [
       { key: 'MAX_BOT_TOKEN', label: 'Токен бота MAX', hint: 'В кабинете MAX для партнёров откройте «Чат-боты», выберите своего бота и скопируйте токен из его настроек.', secret: true },
       { key: 'MAX_BOT_USERNAME', label: 'Никнейм бота', hint: 'Скопируйте имя бота после max.ru/. Например, из ссылки https://max.ru/example_bot сюда нужно вписать example_bot. Знак @, параметры ссылки и пробелы пропустите.', placeholder: 'example_bot' },
-      { key: 'MAX_WEBHOOK_SECRET', label: 'Секрет webhook', hint: 'По этому секрету приложение проверяет входящие события MAX. Сгенерируйте его в генераторе паролей. Рекомендуем 32–64 случайных символа из латинских букв, цифр, _ и -. После сохранения нажмите «Подключить webhook MAX».', placeholder: 'Случайная строка', secret: true },
+      { key: 'MAX_WEBHOOK_SECRET', label: 'Секрет webhook', hint: 'Нужен для получения событий и подключения канала. Сгенерируйте 32–64 случайных символа из латинских букв, цифр, _ и -. После сохранения проверьте связь с MAX в блоке публикации.', placeholder: 'Случайная строка', secret: true },
     ],
   },
   {
@@ -105,6 +105,8 @@ export default function InstancePage() {
   const [fieldFeedback, setFieldFeedback] = useState<(Feedback & { key: string }) | null>(null);
   const [maxCredentialsRevision, setMaxCredentialsRevision] = useState(0);
   const [maxPublicationBusy, setMaxPublicationBusy] = useState(false);
+  const [maxMiniAppUrl, setMaxMiniAppUrl] = useState<string | null>(null);
+  const [maxCopyFeedback, setMaxCopyFeedback] = useState('');
   const [error, setError] = useState('');
   const [telegramTest, setTelegramTest] = useState<Feedback | null>(null);
   const [deliveryStatus, setDeliveryStatus] = useState<TelegramDeliveryState | null>(null);
@@ -116,11 +118,22 @@ export default function InstancePage() {
       .then(async response => {
         if (!response.ok) throw new Error('Не удалось загрузить настройки');
         const data = await response.json() as Snapshot;
+        setMaxMiniAppUrl(response.headers.get('X-Max-Mini-App-Url') ?? '');
         setSnapshot(data);
         setDraft(Object.fromEntries(Object.entries(data).map(([key, item]) => [key, instanceDraftValue(key, item.value)])));
       })
       .catch(cause => setError(cause instanceof Error ? cause.message : 'Ошибка загрузки'));
   }, []);
+
+  async function copyMaxMiniAppUrl() {
+    if (!maxMiniAppUrl) return;
+    try {
+      await navigator.clipboard.writeText(maxMiniAppUrl);
+      setMaxCopyFeedback('Адрес скопирован.');
+    } catch {
+      setMaxCopyFeedback('Выделите адрес и скопируйте его вручную.');
+    }
+  }
 
   async function checkTelegramDelivery() {
     setBusy('telegram-check');
@@ -256,11 +269,26 @@ export default function InstancePage() {
         })}
       </div>
       {group.title === 'MAX' && <>
-        <div className="mt-6 border-t border-zinc-700 pt-5">
-          <h3 className="font-black">Вход через MAX</h3>
-          <p className="mt-1 text-xs text-zinc-400">В кабинете MAX для партнёров откройте настройки этого бота и укажите публичный HTTPS-адрес Smart Leads в настройках мини-приложения. Сохраните изменения и откройте мини-приложение в MAX, чтобы проверить вход.</p>
+        <div className="mt-6 space-y-3 border-t border-zinc-700 pt-5">
+          <h3 className="font-black">Вход через MAX (обязательная настройка перед первым входом)</h3>
+          <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-zinc-400">
+            <li>В кабинете MAX для партнёров откройте «Чат-боты → Настройки» бота, чей токен и никнейм сохранены выше.</li>
+            <li>В разделе «Мини-приложение» вставьте адрес ниже в поле «Введите ссылку». Выберите кнопку «Открыть» и нажмите «Сохранить».</li>
+            <li>Откройте мини-приложение кнопкой ниже и проверьте вход. Для канала используйте блок «Публикация в MAX».</li>
+          </ol>
+          <p className="text-xs text-zinc-400">Если бот уже открывает другое приложение, смена адреса изменит его кнопку «Открыть». Чтобы сохранить прежнее приложение, настройте отдельного бота.</p>
+          {maxMiniAppUrl && <div>
+            <label htmlFor="max-mini-app-url" className="text-xs font-bold">Адрес для поля «Введите ссылку»</label>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <input id="max-mini-app-url" readOnly value={maxMiniAppUrl} onFocus={event => event.currentTarget.select()}
+                className="min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-2 text-sm text-white" />
+              <button type="button" onClick={copyMaxMiniAppUrl} className="rounded-lg border border-zinc-500 px-3 py-2 text-xs font-bold">Скопировать адрес</button>
+            </div>
+            {maxCopyFeedback && <p role="status" className="mt-1 text-xs text-zinc-400">{maxCopyFeedback}</p>}
+          </div>}
+          {maxMiniAppUrl === '' && <p className="text-xs text-zinc-400">Чтобы адрес появился здесь, укажите публичный HTTPS-домен этого экземпляра в NEXT_PUBLIC_APP_URL на сервере.</p>}
           {snapshot.MAX_BOT_TOKEN?.configured && instanceDraftValue('MAX_BOT_USERNAME', snapshot.MAX_BOT_USERNAME?.value ?? '') && (
-            <a href="/api/auth/max-link" target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex rounded-lg border border-zinc-500 px-4 py-3 text-sm font-bold">Открыть мини-приложение в MAX</a>
+            <a href="/api/auth/max-link" target="_blank" rel="noopener noreferrer" className="inline-flex rounded-lg border border-zinc-500 px-4 py-3 text-sm font-bold">Открыть мини-приложение в MAX</a>
           )}
         </div>
         <MaxPublicationSettings integrationBusy={busy.startsWith('MAX_')}

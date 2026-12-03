@@ -11,6 +11,8 @@ import * as leadLocation from '../src/lib/lead-location.ts';
 import * as contacts from '../src/lib/redact-contact.ts';
 import * as leadMedia from '../src/lib/lead-media.ts';
 import * as imageUpload from '../src/lib/image-upload.ts';
+import * as branding from '../src/lib/branding.ts';
+import * as publicationLinks from '../src/lib/publication-links.ts';
 
 const settings = loadTs('src/lib/telegram-publishing-settings.ts', { '@/lib/application-theme': themes });
 const loadPublishing = telegramHttp => loadTs('src/lib/telegram-bot-publishing.ts', {
@@ -20,6 +22,8 @@ const loadPublishing = telegramHttp => loadTs('src/lib/telegram-bot-publishing.t
   '@/lib/lead-location': leadLocation,
   '@/lib/redact-contact': contacts,
   '@/lib/telegram-publishing-settings': settings,
+  '@/lib/branding': branding,
+  '@/lib/publication-links': publicationLinks,
 });
 const { checkTelegramPublicationAccess, sendTelegramPublication, telegramPublicationMessage, TelegramPublishError } = loadPublishing(
   loadTs('src/lib/auth/telegram-http.ts', {
@@ -54,11 +58,14 @@ test('Telegram скрывает закрытый контакт, огранич�
   assert.match(message.text, /Полный текст доступен в Smart Leads/);
   assert.ok(message.text.length <= 4096);
   assert.equal(message.button.url, `${origin}/dashboard?lead=public-id`);
+  assert.equal(message.button.style, 'primary');
+  assert.equal(message.speechButton.url, `${origin}/dashboard?lead=public-id&listen=1`);
 
-  const news = telegramPublicationMessage({ ...lead, title: '🎨 Открылась выставка', rawText: '🎨 Открылась выставка:\nПублика принимает участие.', accessMode: 'PUBLIC', publicationTheme: 'news' }, origin);
+  const news = telegramPublicationMessage({ ...lead, title: '🎨 Открылась выставка', rawText: '🎨 Открылась выставка:\nПублика принимает участие.', accessMode: 'PUBLIC', publicationTheme: 'news' }, origin, 'Новости 24');
   assert.equal(news.button.text, 'Открыть новость');
   assert.equal(news.text.match(/Открылась выставка/g)?.length, 1);
   assert.match(news.text, /Публика принимает участие/);
+  assert.match(news.caption, /Официальное приложение «Новости 24»/);
   assert.deepEqual(news.entities, [{ type: 'bold', offset: 0, length: '🎨 Открылась выставка'.length }]);
   assert.ok(message.caption.length <= 1024);
   assert.match(message.caption, /Полный текст доступен в Smart Leads/);
@@ -135,7 +142,7 @@ test('фото загружается в одном посте с подпись
   assert.deepEqual(Buffer.from(await form.get('photo').arrayBuffer()), PNG);
   assert.equal(form.get('caption'), message.caption);
   assert.deepEqual(JSON.parse(form.get('caption_entities')), message.entities);
-  assert.deepEqual(JSON.parse(form.get('reply_markup')).inline_keyboard, [[message.button]]);
+  assert.deepEqual(JSON.parse(form.get('reply_markup')).inline_keyboard, [[message.button], [message.speechButton]]);
 
   fetchMock.mock.mockImplementation(async url => url.endsWith('/sendPhoto')
     ? Response.json({ ok: false, description: 'Bad Request: IMAGE_PROCESS_FAILED' }, { status: 400 })
@@ -144,6 +151,7 @@ test('фото загружается в одном посте с подпись
   const [fallbackUrl, fallbackOptions] = fetchMock.mock.calls.at(-1).arguments;
   assert.match(fallbackUrl, /\/sendMessage$/);
   assert.equal(JSON.parse(fallbackOptions.body).text, message.text);
+  assert.deepEqual(JSON.parse(fallbackOptions.body).reply_markup.inline_keyboard, [[message.button], [message.speechButton]]);
   assert.equal(fetchMock.mock.callCount(), 3);
 
   fetchMock.mock.mockImplementation(async () => { throw new Error('Сетевой сбой'); });
@@ -174,12 +182,15 @@ test('фоновая доставка берёт первую читаемую �
   };
   const selected = [];
   const updates = [];
+  let speechEnabled = true;
   const { publishNextTelegramLead } = loadTs('src/services/telegram-publisher.ts', {
     'server-only': {},
     '@/lib/app-origin': { getAppOrigin: () => origin },
+    '@/lib/branding-server': { getBranding: async () => ({ name: 'Новости 24' }) },
     '@/lib/image-upload': imageUpload,
     '@/lib/instance-config': { readTelegramPublishingConfig: async () => ({ token, chatId, enabled: true, themes: ['news'] }) },
     '@/lib/lead-media': leadMedia,
+    '@/lib/publication-speech-config': { readPublicationSpeechEnabled: async () => speechEnabled },
     '@/lib/telegram-publishing-settings': settings,
     '@/lib/telegram-bot-publishing': { sendTelegramPublication, telegramPublicationMessage, TelegramPublishError },
     '@/lib/prisma': { prisma: {
@@ -194,13 +205,16 @@ test('фоновая доставка берёт первую читаемую �
   const fetchMock = context.mock.method(globalThis, 'fetch', async () => Response.json({ ok: true, result: { message_id: 1 } }));
   await publishNextTelegramLead();
   lead.accessMode = 'CONTACT';
+  speechEnabled = false;
   await publishNextTelegramLead();
 
   const [publicCall, closedCall] = fetchMock.mock.calls.map(call => call.arguments);
   assert.match(publicCall[0], /\/sendPhoto$/);
   assert.deepEqual(Buffer.from(await publicCall[1].body.get('photo').arrayBuffer()), PNG);
+  assert.equal(JSON.parse(publicCall[1].body.get('reply_markup')).inline_keyboard[1][0].text, '🔊 Озвучка');
   assert.match(closedCall[0], /\/sendMessage$/);
-  assert.match(JSON.parse(closedCall[1].body).text, /Контакт доступен в Smart Leads/);
+  assert.match(JSON.parse(closedCall[1].body).text, /Официальное приложение «Новости 24»[\s\S]*Контакт, подробности и подписки/);
+  assert.equal(JSON.parse(closedCall[1].body).reply_markup.inline_keyboard.length, 1);
   assert.equal(selected[0].select.media.where.ready, true);
   assert.equal(selected[0].select.media.orderBy.position, 'asc');
   assert.deepEqual(updates, ['SENT', 'SENT']);

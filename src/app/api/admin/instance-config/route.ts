@@ -3,6 +3,7 @@ import { adminGuard } from '@/lib/auth/admin-guard';
 import { INSTANCE_FIELDS, publicInstanceConfig, saveInstanceConfig, type InstanceField } from '@/lib/instance-config';
 import { readBoundedJson } from '@/lib/bounded-json';
 import { isSameAppOrigin } from '@/lib/same-app-origin';
+import { getAppOrigin } from '@/lib/app-origin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,7 +11,13 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   const denied = await adminGuard();
   if (denied) return denied;
-  return NextResponse.json(publicInstanceConfig(), { headers: { 'Cache-Control': 'no-store' } });
+  const headers = new Headers({ 'Cache-Control': 'no-store' });
+  try {
+    headers.set('X-Max-Mini-App-Url', new URL('/login', getAppOrigin()).href);
+  } catch {
+    // Остальные настройки доступны, даже если публичный адрес ещё не задан.
+  }
+  return NextResponse.json(publicInstanceConfig(), { headers });
 }
 
 export async function POST(request: Request) {
