@@ -43,6 +43,8 @@ test('публикация Telegram принимает группу, канал 
   assert.ok(settings.isTelegramGroupId('-12345'));
   assert.ok(!settings.isTelegramGroupId('12345'));
   assert.ok(!settings.isTelegramGroupId('-9007199254740992'));
+  assert.ok(settings.isTelegramEmojiId('5368324170671202286'));
+  assert.ok(!settings.isTelegramEmojiId('🗞️'));
   assert.deepEqual(settings.parseTelegramThemes('news,jobs,news'), ['news', 'jobs']);
   assert.deepEqual(settings.parseTelegramThemes(''), []);
   assert.throws(() => settings.parseTelegramThemes('unknown'));
@@ -55,20 +57,26 @@ test('Telegram скрывает закрытый контакт, огранич�
   };
   const message = telegramPublicationMessage(lead, origin);
   assert.doesNotMatch(message.text, /79991234567|@contact_me/);
-  assert.match(message.text, /Полный текст доступен в Smart Leads/);
+  assert.match(message.text, /Официальное приложение «Smart Leads»\nЧитайте и слушайте полный текст/);
   assert.ok(message.text.length <= 4096);
   assert.equal(message.button.url, `${origin}/dashboard?lead=public-id`);
-  assert.equal(message.button.style, 'primary');
+  assert.equal(message.button.style, undefined);
+  assert.equal(message.speechButton.style, 'primary');
   assert.equal(message.speechButton.url, `${origin}/dashboard?lead=public-id&listen=1`);
 
   const news = telegramPublicationMessage({ ...lead, title: '🎨 Открылась выставка', rawText: '🎨 Открылась выставка:\nПублика принимает участие.', accessMode: 'PUBLIC', publicationTheme: 'news' }, origin, 'Новости 24');
   assert.equal(news.button.text, 'Открыть новость');
   assert.equal(news.text.match(/Открылась выставка/g)?.length, 1);
   assert.match(news.text, /Публика принимает участие/);
-  assert.match(news.caption, /Официальное приложение «Новости 24»/);
-  assert.deepEqual(news.entities, [{ type: 'bold', offset: 0, length: '🎨 Открылась выставка'.length }]);
+  assert.match(news.caption, /🗞️ Официальное приложение «Новости 24»\r\nЧитайте и слушайте полный текст. Сохраняйте новости/);
+  for (const [content, entities] of [[news.text, news.entities], [news.caption, news.captionEntities]]) {
+    assert.ok(entities.every(entity => entity.type === 'bold'));
+    assert.deepEqual(entities.map(({ offset, length }) => content.slice(offset, offset + length)), [
+      '🎨 Открылась выставка', '🗞️ Официальное приложение «Новости 24»',
+    ]);
+  }
   assert.ok(message.caption.length <= 1024);
-  assert.match(message.caption, /Полный текст доступен в Smart Leads/);
+  assert.match(message.caption, /Официальное приложение «Smart Leads»/);
   assert.doesNotMatch(message.caption, /79991234567|@contact_me/);
 });
 
@@ -141,8 +149,8 @@ test('фото загружается в одном посте с подпись
   assert.equal(form.get('photo').name, 'photo.png');
   assert.deepEqual(Buffer.from(await form.get('photo').arrayBuffer()), PNG);
   assert.equal(form.get('caption'), message.caption);
-  assert.deepEqual(JSON.parse(form.get('caption_entities')), message.entities);
-  assert.deepEqual(JSON.parse(form.get('reply_markup')).inline_keyboard, [[message.button], [message.speechButton]]);
+  assert.deepEqual(JSON.parse(form.get('caption_entities')), message.captionEntities);
+  assert.deepEqual(JSON.parse(form.get('reply_markup')).inline_keyboard, [[message.button, message.speechButton]]);
 
   fetchMock.mock.mockImplementation(async url => url.endsWith('/sendPhoto')
     ? Response.json({ ok: false, description: 'Bad Request: IMAGE_PROCESS_FAILED' }, { status: 400 })
@@ -151,12 +159,26 @@ test('фото загружается в одном посте с подпись
   const [fallbackUrl, fallbackOptions] = fetchMock.mock.calls.at(-1).arguments;
   assert.match(fallbackUrl, /\/sendMessage$/);
   assert.equal(JSON.parse(fallbackOptions.body).text, message.text);
-  assert.deepEqual(JSON.parse(fallbackOptions.body).reply_markup.inline_keyboard, [[message.button], [message.speechButton]]);
+  assert.deepEqual(JSON.parse(fallbackOptions.body).reply_markup.inline_keyboard, [[message.button, message.speechButton]]);
   assert.equal(fetchMock.mock.callCount(), 3);
 
   fetchMock.mock.mockImplementation(async () => { throw new Error('Сетевой сбой'); });
   await assert.rejects(sendTelegramPublication(token, chatId, message, photo), error => error.retryAfterSeconds === null);
   assert.equal(fetchMock.mock.callCount(), 4);
+
+  const branded = { ...message, appEmojiId: '5368324170671202286' };
+  fetchMock.mock.mockImplementation(async (url, options) => {
+    assert.match(url, /\/sendPhoto$/);
+    const [[openButton]] = JSON.parse(options.body.get('reply_markup')).inline_keyboard;
+    return openButton.icon_custom_emoji_id ? Response.json({ ok: false, description: 'Bad Request: BUTTON_CUSTOM_EMOJI_INVALID' }, { status: 400 }) : success();
+  });
+  await sendTelegramPublication(token, chatId, branded, photo);
+  const [withIcon, withoutIcon] = fetchMock.mock.calls.slice(-2).map(({ arguments: [, options] }) => JSON.parse(options.body.get('reply_markup')).inline_keyboard);
+  assert.deepEqual(withIcon, [[{ ...message.button, icon_custom_emoji_id: branded.appEmojiId }, message.speechButton]]);
+  assert.deepEqual(withoutIcon, [[message.button, message.speechButton]]);
+  fetchMock.mock.mockImplementation(async () => { throw new Error('Сетевой сбой'); });
+  await assert.rejects(sendTelegramPublication(token, chatId, branded, photo), error => error.retryAfterSeconds === null);
+  assert.equal(fetchMock.mock.callCount(), 7);
 });
 
 test('фоновая доставка берёт первую читаемую фотографию публичной новости и скрывает фото закрытого лида', async context => {
@@ -188,7 +210,7 @@ test('фоновая доставка берёт первую читаемую �
     '@/lib/app-origin': { getAppOrigin: () => origin },
     '@/lib/branding-server': { getBranding: async () => ({ name: 'Новости 24' }) },
     '@/lib/image-upload': imageUpload,
-    '@/lib/instance-config': { readTelegramPublishingConfig: async () => ({ token, chatId, enabled: true, themes: ['news'] }) },
+    '@/lib/instance-config': { readTelegramPublishingConfig: async () => ({ token, chatId, enabled: true, themes: ['news'], appEmojiId: '5368324170671202286' }) },
     '@/lib/lead-media': leadMedia,
     '@/lib/publication-speech-config': { readPublicationSpeechEnabled: async () => speechEnabled },
     '@/lib/telegram-publishing-settings': settings,
@@ -211,10 +233,16 @@ test('фоновая доставка берёт первую читаемую �
   const [publicCall, closedCall] = fetchMock.mock.calls.map(call => call.arguments);
   assert.match(publicCall[0], /\/sendPhoto$/);
   assert.deepEqual(Buffer.from(await publicCall[1].body.get('photo').arrayBuffer()), PNG);
-  assert.equal(JSON.parse(publicCall[1].body.get('reply_markup')).inline_keyboard[1][0].text, '🔊 Озвучка');
+  const publicButtons = JSON.parse(publicCall[1].body.get('reply_markup')).inline_keyboard;
+  assert.equal(publicButtons.length, 1);
+  assert.equal(publicButtons[0][0].text, 'Открыть новость');
+  assert.equal(publicButtons[0][0].icon_custom_emoji_id, '5368324170671202286');
+  assert.equal(publicButtons[0][1].text, '🔊 Озвучка');
   assert.match(closedCall[0], /\/sendMessage$/);
-  assert.match(JSON.parse(closedCall[1].body).text, /Официальное приложение «Новости 24»[\s\S]*Контакт, подробности и подписки/);
-  assert.equal(JSON.parse(closedCall[1].body).reply_markup.inline_keyboard.length, 1);
+  const closedMessage = JSON.parse(closedCall[1].body);
+  assert.match(closedMessage.text, /Официальное приложение «Новости 24»[\s\S]*условия получения контакта и подписки/);
+  assert.doesNotMatch(closedMessage.text, /слушайте/);
+  assert.equal(closedMessage.reply_markup.inline_keyboard[0].length, 1);
   assert.equal(selected[0].select.media.where.ready, true);
   assert.equal(selected[0].select.media.orderBy.position, 'asc');
   assert.deepEqual(updates, ['SENT', 'SENT']);

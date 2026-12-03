@@ -52,10 +52,10 @@ export function PublicationSpeechButton({ title, body, contactHidden, emphasized
     }
   };
 
-  return <div>
+  return <div className="col-start-2 flex min-w-0 flex-col items-end text-right">
     <button type="button" onClick={toggle}
-      className={`mb-4 inline-flex min-h-9 items-center gap-1.5 rounded border px-2.5 text-xs font-semibold text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${emphasized || playing ? 'border-black bg-accent' : 'border-zinc-300 bg-white hover:bg-zinc-100'}`}>
-      {playing ? <Square size={14} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
+      className={`mb-4 inline-flex min-h-9 items-center gap-1.5 rounded border px-2.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${emphasized || playing ? 'border-blue-700 bg-blue-700 text-white hover:bg-blue-800' : 'border-blue-300 bg-blue-50 text-blue-900 hover:bg-blue-100'}`}>
+      {playing ? <Square size={14} aria-hidden="true" className="shrink-0" /> : <Volume2 size={15} aria-hidden="true" className={`shrink-0 ${emphasized ? 'text-white' : 'text-blue-700'}`} />}
       {playing ? 'Остановить' : 'Озвучка'}
     </button>
     {notice && <p role="status" className="mb-4 text-xs text-zinc-600">{notice}</p>}

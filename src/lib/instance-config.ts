@@ -2,7 +2,7 @@ import 'server-only';
 
 import { prisma } from '@/lib/prisma';
 import { decryptInstanceValue, encryptInstanceValue } from '@/lib/instance-secrets';
-import { TELEGRAM_PUBLISH_FIELDS, isTelegramBotToken, isTelegramGroupId, parseTelegramThemes } from '@/lib/telegram-publishing-settings';
+import { TELEGRAM_PUBLISH_FIELDS, isTelegramBotToken, isTelegramEmojiId, isTelegramGroupId, parseTelegramThemes } from '@/lib/telegram-publishing-settings';
 
 export const INSTANCE_FIELDS = [
   'MAX_BOT_TOKEN', 'MAX_BOT_USERNAME', 'MAX_WEBHOOK_SECRET',
@@ -51,6 +51,9 @@ export function validateInstanceValue(field: InstanceField, raw: string): string
       break;
     case 'TELEGRAM_PUBLISH_CHAT_ID':
       if (!isTelegramGroupId(value)) throw new Error('Укажите отрицательный числовой ID группы или канала Telegram.');
+      break;
+    case 'TELEGRAM_PUBLISH_EMOJI_ID':
+      if (!isTelegramEmojiId(value)) throw new Error('Укажите числовой ID пользовательского эмодзи Telegram.');
       break;
     case 'TELEGRAM_PUBLISH_THEMES':
       return parseTelegramThemes(value).join(',');
@@ -138,6 +141,7 @@ export async function readTelegramPublishingConfig() {
     token: fields.TELEGRAM_BOT_TOKEN,
     chatId: fields.TELEGRAM_PUBLISH_CHAT_ID,
     themes: parseTelegramThemes(fields.TELEGRAM_PUBLISH_THEMES),
+    appEmojiId: isTelegramEmojiId(fields.TELEGRAM_PUBLISH_EMOJI_ID) ? fields.TELEGRAM_PUBLISH_EMOJI_ID : '',
   };
 }
 

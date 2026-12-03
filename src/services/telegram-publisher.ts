@@ -109,7 +109,7 @@ export async function publishNextTelegramLead() {
   const [branding, photo, speechEnabled] = await Promise.all([
     getBranding(), readPublicationPhoto(claim.lead), readPublicationSpeechEnabled().catch(() => false),
   ]);
-  const message = telegramPublicationMessage(claim.lead, origin, branding.name, speechEnabled);
+  const message = telegramPublicationMessage(claim.lead, origin, branding.name, speechEnabled, config.appEmojiId);
   let failure: TelegramPublishError | null = null;
   try {
     await sendTelegramPublication(config.token, config.chatId, message, photo);

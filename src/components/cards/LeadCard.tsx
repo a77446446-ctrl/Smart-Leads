@@ -10,6 +10,7 @@ import { leadMapLabel } from '@/lib/lead-map-link';
 import { knownLeadCity, leadLocationLabel } from '@/lib/lead-location';
 import { isApplicationThemeId, themePresentation, type ApplicationThemeId } from '@/lib/application-theme';
 import { savedPublicationsUrl, themeHasPublications, type PublicTheme } from '@/lib/publication-policy';
+import { publicationPath } from '@/lib/publication-links';
 
 interface LeadCardProps {
   lead: any;
@@ -23,6 +24,7 @@ interface LeadCardProps {
 
 const phoneContactClass = 'm-1 inline-flex items-center gap-1 whitespace-nowrap rounded border border-black bg-accent px-1.5 py-0.5 align-middle text-[11px] font-black text-black';
 const linkContactClass = 'm-1 inline-flex items-center gap-1 whitespace-nowrap rounded border border-black bg-black px-1.5 py-0.5 align-middle text-[11px] font-black text-white';
+const openPublicationClass = 'mb-4 inline-flex min-h-9 items-center justify-self-start text-xs font-semibold text-zinc-700 underline decoration-zinc-300 underline-offset-4 hover:text-black';
 
 function formatLeadCreatedAt(value: unknown): string {
   const date = new Date(String(value || ''));
@@ -64,6 +66,7 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onS
   const locationLabel = isNews ? knownLeadCity(lead.city) : leadLocationLabel(lead.rawText, lead.city);
 
   const leadId = lead.id;
+  const shortPublicationUrl = publicTheme && onBuy && !highlighted && !canExpand ? publicationPath(leadId) : null;
   useEffect(() => {
     if (highlighted && publicTheme) recordPublicationOpen(leadId, publicTheme);
   }, [highlighted, leadId, publicTheme]);
@@ -220,8 +223,8 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onS
 
         {/* Title */}
         <h3 className="text-black font-bold text-[17px] leading-snug mb-3">
-          {publicTheme && onBuy && !highlighted && !canExpand ? (
-            <Link href={`/dashboard?lead=${encodeURIComponent(leadId)}`} prefetch={false}
+          {shortPublicationUrl ? (
+            <Link href={shortPublicationUrl} prefetch={false}
               className="hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
               <LeadText text={lead.title} />
             </Link>
@@ -235,17 +238,20 @@ export const LeadCard = ({ lead, onBuy, isPurchased, highlighted, feedTheme, onS
           {expanded ? renderTextWithLinks(lead.rawText) : renderTextWithLinks(lead.rawText, 280)}
         </p>
 
-        <div className="flex flex-wrap items-baseline gap-x-3">
+        <div className="grid grid-cols-2 items-start gap-x-3">
           {canExpand && <button type="button"
             onClick={() => {
               if (!expanded && publicTheme) recordPublicationOpen(leadId, publicTheme);
               setExpanded(!expanded);
             }}
             aria-expanded={expanded}
-            className="text-zinc-700 text-xs font-semibold hover:text-black mb-4 border-b border-zinc-300 pb-0.5"
+            className={openPublicationClass}
           >
             {expanded ? 'Свернуть' : hasDetails ? presentation.detailsLabel : isPublic && theme ? presentation.actionLabel : 'Подробнее'}
           </button>}
+          {shortPublicationUrl && <Link href={shortPublicationUrl} prefetch={false} className={openPublicationClass}>
+            {presentation.actionLabel}
+          </Link>}
           <PublicationSpeechEnabled.Consumer>{enabled => enabled && (
             <PublicationSpeechButton title={lead.title ?? ''} body={lead.rawText ?? ''} contactHidden={shouldMask} emphasized={emphasizeSpeech} />
           )}</PublicationSpeechEnabled.Consumer>

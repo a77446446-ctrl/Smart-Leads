@@ -69,6 +69,7 @@ const groups: Array<{ title: string; description: string; fields: Definition[] }
     fields: [
       { key: 'TELEGRAM_BOT_TOKEN', label: 'Токен бота Telegram', hint: 'Токен Bot API из BotFather. Сохраните его перед пробной отправкой.', secret: true },
       { key: 'TELEGRAM_PUBLISH_CHAT_ID', label: 'ID группы или канала', hint: 'Вставьте отрицательное число. Например, для ссылки t.me/c/1234567890/42 ID будет -1001234567890.' },
+      { key: 'TELEGRAM_PUBLISH_EMOJI_ID', label: 'Фирменная иконка приложения', hint: 'Необязательно. Добавьте изображение аватара в набор пользовательских эмодзи через @Stickers и укажите его числовой custom_emoji_id. Иконка появится на кнопке открытия, если Telegram разрешает боту использовать её в этом чате.', placeholder: 'ID пользовательского эмодзи' },
       { key: 'TELEGRAM_PUBLISH_THEMES', label: 'Темы для публикации', hint: 'Если ничего не выбрано, публикуются все темы.' },
       { key: 'TELEGRAM_PUBLISH_ENABLED', label: 'Автопубликация', hint: 'Сохраните токен и ID чата. Когда пробное сообщение появится в Telegram, выберите «Включена» и нажмите «Сохранить».' },
     ],
