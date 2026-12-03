@@ -218,6 +218,12 @@ export default function InstancePage() {
           const saving = busy === field.key;
           const fieldBusy = Boolean(busy) || (field.key.startsWith('MAX_') && maxPublicationBusy);
           const feedback = fieldFeedback?.key === field.key ? fieldFeedback : null;
+          const secretConfigured = field.secret && snapshot[field.key]?.configured;
+          const statusText = saving ? (clearing ? 'Идёт удаление настройки…' : 'Идёт сохранение, подождите…')
+            : feedback && !feedback.ok ? feedback.message
+            : secretConfigured ? 'Секрет настроен' : feedback?.message ?? 'Секрет не настроен';
+          const statusColor = saving ? 'text-zinc-400' : feedback && !feedback.ok ? 'text-red-300'
+            : secretConfigured ? 'font-semibold text-accent' : feedback?.ok ? 'text-green-300' : 'text-zinc-400';
           const change = (next: string) => {
             setDraft(previous => ({ ...previous, [field.key]: next }));
             setFieldFeedback(previous => previous?.key === field.key ? null : previous);
@@ -231,7 +237,7 @@ export default function InstancePage() {
             <input id={field.key} aria-describedby={description} aria-invalid={invalidNickname || undefined}
               type={field.secret ? 'password' : 'text'} autoComplete="off" disabled={inactive} value={inactive ? '' : value}
               onChange={event => change(event.target.value)}
-              placeholder={inactive ? '' : field.secret && snapshot[field.key]?.configured ? 'Сохранено — введите новое значение только для замены' : field.placeholder ?? 'Введите значение'}
+              placeholder={inactive ? '' : secretConfigured ? 'Сохранено — введите новое значение только для замены' : field.placeholder ?? 'Введите значение'}
               className={`${controlClass} placeholder:text-zinc-400 disabled:opacity-40`} />
           );
           return <div key={field.key} className="border-t border-zinc-700 pt-4">
@@ -240,14 +246,11 @@ export default function InstancePage() {
             <div className="mt-3 flex flex-wrap gap-2">
               {control}
               <button type="button" disabled={inactive || fieldBusy || !hasFieldChanges(field, snapshot[field.key], value)} onClick={() => save(field.key)} className="rounded-lg bg-accent min-h-11 px-4 py-2 text-sm font-bold text-black disabled:opacity-40">{saving && !clearing ? 'Сохраняем…' : 'Сохранить'}</button>
-              {field.secret && snapshot[field.key]?.configured && <button type="button" disabled={fieldBusy} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 min-h-11 px-3 py-2 text-sm">{saving && clearing ? 'Удаляем…' : 'Удалить'}</button>}
+              {secretConfigured && <button type="button" disabled={fieldBusy} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 min-h-11 px-3 py-2 text-sm">{saving && clearing ? 'Удаляем…' : 'Удалить'}</button>}
             </div>
             {fieldMessage && <p id={`${field.key}-message`} className="mt-2 text-xs text-zinc-400">{fieldMessage}</p>}
             {(field.secret || saving || feedback) && <p role={feedback && !feedback.ok ? 'alert' : 'status'}
-              className={`mt-2 text-xs ${feedback ? feedback.ok ? 'text-green-300' : 'text-red-300' : 'text-zinc-400'}`}>
-              {saving ? (clearing ? 'Идёт удаление настройки…' : 'Идёт сохранение, подождите…')
-                : feedback?.message ?? (snapshot[field.key]?.configured ? 'Секрет настроен' : 'Секрет не настроен')}
-            </p>}
+              className={`mt-2 text-xs ${statusColor}`}>{statusText}</p>}
           </div>;
         })}
       </div>

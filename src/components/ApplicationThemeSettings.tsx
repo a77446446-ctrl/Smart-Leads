@@ -14,6 +14,7 @@ export function ApplicationThemeSettings({ onSaved }: { onSaved: (theme: Applica
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,6 +52,7 @@ export function ApplicationThemeSettings({ onSaved }: { onSaved: (theme: Applica
       if (!response.ok) throw new Error(data.error || 'Не удалось сохранить тему.');
       if (!isApplicationThemeId(data.theme)) throw new Error('Сервер не подтвердил сохранение темы.');
       setSaved(data.theme);
+      setGuideOpen(false);
       onSaved(data.theme);
       router.refresh();
       setMessage('Тема сохранена. Теперь заполните категории ниже.');
@@ -77,7 +79,13 @@ export function ApplicationThemeSettings({ onSaved }: { onSaved: (theme: Applica
           <label htmlFor="application-theme" className="text-sm text-zinc-300">Одна тема приложения</label>
           <div className="relative">
             <select id="application-theme" value={selected} disabled={!loaded || busy}
-              onChange={event => { if (isApplicationThemeId(event.target.value)) setSelected(event.target.value); setMessage(''); }}
+              onChange={event => {
+                const theme = event.target.value;
+                if (!isApplicationThemeId(theme)) return;
+                setSelected(theme);
+                setGuideOpen(theme !== saved);
+                setMessage('');
+              }}
               className="w-full appearance-none rounded-lg border border-zinc-700 bg-zinc-950 py-3 pl-3 pr-12 text-sm text-white disabled:opacity-50">
               <option value="" disabled>Выберите тему</option>
               {APPLICATION_THEMES.map(theme => <option key={theme.id} value={theme.id}>{theme.name}</option>)}
@@ -92,19 +100,28 @@ export function ApplicationThemeSettings({ onSaved }: { onSaved: (theme: Applica
       </div>
       {selected && selected !== saved && <p className="text-sm text-amber-300">Выбор ещё не сохранён. У каждой темы свой отдельный список категорий: прежние рубрики сохранятся и вернутся при обратном переключении.</p>}
       {message && <p role="status" className="text-sm text-accent">{message}</p>}
-      <div className="rounded-lg border border-zinc-700 bg-zinc-950 p-4 space-y-3 text-sm text-zinc-300">
-        <h3 className="font-bold text-white">Как заполнить категории</h3>
-        <ol className="list-decimal pl-5 space-y-2">
-          <li>Выберите тему и нажмите «Сохранить тему». Несколько тем одновременно выбрать нельзя.</li>
-          <li>Добавьте нужные рубрики в разделе ниже. Примеры не создаются автоматически.</li>
-          <li>Укажите для каждой категории свои слова-плюсы и слова-минусы и сохраните категорию.</li>
-        </ol>
-        {example ? <div className="space-y-1">
-          <p><strong>{example.name}:</strong> {example.categories.join(', ')}.</p>
-          <p>Пример категории: «{example.example}».</p>
-          <p>Слова-плюсы: {example.plus}.</p>
-          <p>Слова-минусы: {example.minus}.</p>
-        </div> : <p>Например: «Новости» → «Спорт», «Авто»; «Аренда и недвижимость» → «Аренда квартир», «Коммерческие помещения».</p>}
+      <div className="rounded-lg border border-zinc-700 bg-zinc-950 text-sm text-zinc-300">
+        <h3>
+          <button type="button" aria-expanded={guideOpen} aria-controls="application-theme-guide"
+            className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-4 py-2 text-left font-bold text-white hover:bg-zinc-900 focus-visible:outline focus-visible:outline-accent"
+            onClick={() => setGuideOpen(open => !open)}>
+            Как заполнить категории
+            <ChevronDown aria-hidden="true" size={16} className={`shrink-0 text-accent ${guideOpen ? 'rotate-180' : ''}`} />
+          </button>
+        </h3>
+        <div id="application-theme-guide" hidden={!guideOpen} className="space-y-3 px-4 pb-4 pt-1">
+          <ol className="list-decimal space-y-2 pl-5">
+            <li>Выберите тему и нажмите «Сохранить тему». Несколько тем одновременно выбрать нельзя.</li>
+            <li>Добавьте нужные рубрики в разделе ниже. Примеры не создаются автоматически.</li>
+            <li>Укажите для каждой категории свои слова-плюсы и слова-минусы и сохраните категорию.</li>
+          </ol>
+          {example ? <div className="space-y-1">
+            <p><strong>{example.name}:</strong> {example.categories.join(', ')}.</p>
+            <p>Пример категории: «{example.example}».</p>
+            <p>Слова-плюсы: {example.plus}.</p>
+            <p>Слова-минусы: {example.minus}.</p>
+          </div> : <p>Например: «Новости» → «Спорт», «Авто»; «Аренда и недвижимость» → «Аренда квартир», «Коммерческие помещения».</p>}
+        </div>
       </div>
       <p className="text-xs text-zinc-400">Сохранённая тема задаёт оформление ленты и разбор новых сообщений. Новости, события и «Отдам даром» открываются без покупки. Для остальных тем действуют правила доступа к контактам. Фотографии и срок бесплатных публикаций настраиваются у рубрик.</p>
     </section>
