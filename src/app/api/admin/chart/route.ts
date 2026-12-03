@@ -1,67 +1,57 @@
 import { adminGuard } from '@/lib/auth/admin-guard';
-export const dynamic = 'force-dynamic';
+import { overviewDayBounds, overviewDayKey, overviewPublicationLabels, shiftOverviewDay } from '@/lib/admin-overview';
+import { readDailyPublicationCounts } from '@/lib/admin-publication-stats';
+import { readActiveApplicationTheme } from '@/lib/application-theme';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 
-export async function GET() {
+export const dynamic = 'force-dynamic';
+const chartHeaders = { 'Cache-Control': 'private, no-store' };
+const labelFormat = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: 'short', timeZone: 'Europe/Moscow' });
+
+export async function GET(request: Request) {
   const denied = await adminGuard();
   if (denied) return denied;
 
   try {
-    // 1. Overview (Last 7 Days)
-    const days = 7;
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - (days - 1));
-    startDate.setHours(0, 0, 0, 0);
+    const params = new URL(request.url).searchParams;
+    const lastDay = params.get('date') ?? overviewDayKey(new Date());
+    const lastBounds = overviewDayBounds(lastDay);
+    if (!lastBounds) return NextResponse.json({ error: 'Укажите корректную дату' }, { status: 400 });
 
-    const transactions = await prisma.transaction.findMany({
-      where: { type: 'BUY', createdAt: { gte: startDate } },
-      select: { amount: true, createdAt: true },
-    });
-    const users = await prisma.user.findMany({
-      where: { createdAt: { gte: startDate }, deletedAt: null },
-      select: { createdAt: true },
-    });
-    const leads = await prisma.lead.findMany({
-      where: { createdAt: { gte: startDate } },
-      select: { createdAt: true },
-    });
-    const subs = await prisma.subscription.findMany({
-      where: { expiresAt: { gt: new Date() } }, // Note: we might want createdAt for new subs, but we'll approximate based on table logic or just skip subs in chart if it's too complex. 
-      // Actually, let's just use user purchases or just omit subs if we don't have createdAt on Subscription (wait, schema has no createdAt on Subscription, so let's omit subs from chart).
-    });
+    const dayKeys = new Set(Array.from({ length: 7 }, (_, index) => shiftOverviewDay(lastDay, index - 6)));
+    const days = [...dayKeys].sort();
+    const firstDay = days[0];
+    const start = overviewDayBounds(firstDay)!.start;
+    const createdAt = { gte: start, lt: lastBounds.end };
+    const theme = await readActiveApplicationTheme(prisma);
+    const [transactions, users, publications] = await Promise.all([
+      prisma.transaction.findMany({ where: { type: 'BUY', createdAt }, select: { amount: true, createdAt: true } }),
+      prisma.user.findMany({ where: { createdAt, deletedAt: null }, select: { createdAt: true } }),
+      readDailyPublicationCounts(prisma, firstDay, lastDay, theme),
+    ]);
 
-    const overviewMap = new Map<string, { revenue: number; users: number; leads: number }>();
-    
-    // Initialize map with last 7 days
-    for (let i = 0; i < days; i++) {
-      const d = new Date(startDate);
-      d.setDate(d.getDate() + i);
-      const key = d.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' }).replace('.', '');
-      overviewMap.set(key, { revenue: 0, users: 0, leads: 0 });
+    const counts = new Map(publications.map(row => [row.day, row.count]));
+    const overviewByDay = new Map(days.map(day => [day, {
+      name: labelFormat.format(overviewDayBounds(day)!.start).replace('.', ''),
+      revenue: 0,
+      users: 0,
+      leads: counts.get(day) ?? 0,
+    }]));
+    for (const transaction of transactions) {
+      const day = overviewByDay.get(overviewDayKey(transaction.createdAt));
+      if (day) day.revenue += transaction.amount;
+    }
+    for (const user of users) {
+      const day = overviewByDay.get(overviewDayKey(user.createdAt));
+      if (day) day.users++;
     }
 
-    const getKey = (date: Date) => date.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' }).replace('.', '');
-
-    transactions.forEach(t => {
-      const key = getKey(t.createdAt);
-      if (overviewMap.has(key)) overviewMap.get(key)!.revenue += t.amount;
-    });
-
-    users.forEach(u => {
-      const key = getKey(u.createdAt);
-      if (overviewMap.has(key)) overviewMap.get(key)!.users += 1;
-    });
-
-    leads.forEach(l => {
-      const key = getKey(l.createdAt);
-      if (overviewMap.has(key)) overviewMap.get(key)!.leads += 1;
-    });
-
-    const overview = Array.from(overviewMap.entries()).map(([name, data]) => ({
-      name,
-      ...data,
-    }));
+    const summary = {
+      overview: [...overviewByDay.values()],
+      publicationLabel: theme ? overviewPublicationLabels[theme] : 'Новые публикации',
+    };
+    if (params.get('scope') === 'overview') return NextResponse.json(summary, { headers: chartHeaders });
 
     // 2. Categories Stats
     // Using raw SQL for efficient join and aggregation
@@ -98,12 +88,12 @@ export async function GET() {
     }));
 
     return NextResponse.json({
-      overview,
+      ...summary,
       categories,
       cities,
-    });
+    }, { headers: chartHeaders });
   } catch (error) {
-    console.error('Failed to fetch chart stats:', error);
-    return NextResponse.json({ error: 'Failed to fetch chart stats' }, { status: 500 });
+    console.error('Не удалось загрузить данные графика', error);
+    return NextResponse.json({ error: 'Не удалось загрузить данные графика' }, { status: 500 });
   }
 }

@@ -5,6 +5,7 @@ import { loadTs } from './helpers/load-ts.mjs';
 const overview = loadTs('src/lib/admin-overview.ts', {});
 const themes = loadTs('src/lib/application-theme.ts', {});
 const publicationPolicy = loadTs('src/lib/publication-policy.ts', {});
+const publicationStats = loadTs('src/lib/admin-publication-stats.ts', { '@/lib/publication-policy': publicationPolicy });
 const next = { NextResponse: { json: (body, init) => Response.json(body, init) } };
 const request = (date = '2026-12-02') => new Request(`https://app.example/api/admin/stats?date=${date}`);
 
@@ -14,7 +15,7 @@ function routeWith(prisma, adminGuard = async () => null) {
     '@/lib/auth/admin-guard': { adminGuard },
     '@/lib/application-theme': themes,
     '@/lib/admin-overview': overview,
-    '@/lib/publication-policy': publicationPolicy,
+    '@/lib/admin-publication-stats': publicationStats,
     '@/lib/prisma': { prisma },
   });
 }
@@ -42,15 +43,6 @@ test('обзор учитывает обе операции дохода, нед
       assert.deepEqual(_sum, { amount: true });
       return { _sum: { amount: theme ? 1250 : null } };
     } },
-    lead: { count: async ({ where }) => {
-      const base = { createdAt: day, deletedAt: null, duplicateOfId: null };
-      assert.deepEqual(where, !theme ? base : publicationPolicy.themeHasPublications(theme)
-        ? { ...base, accessMode: 'PUBLIC', publicationTheme: theme }
-        : { ...base, accessMode: 'CONTACT', OR: [
-          { publicationTheme: theme }, { publicationTheme: null, category: { is: { theme } } },
-        ] });
-      return theme ? 10 : 0;
-    } },
     user: { count: async ({ where }) => {
       assert.equal(where.role, 'USER');
       assert.equal(where.deletedAt, null);
@@ -58,8 +50,14 @@ test('обзор учитывает обе операции дохода, нед
       assert.ok(Math.abs(Date.now() - where.lastLoginAt.lte.getTime()) < 2_000);
       return theme ? 3 : 0;
     } },
-    $queryRaw: async (segments, now) => {
+    $queryRaw: async (segments, ...params) => {
       const sql = segments.join('?');
+      if (sql.includes('"DailyPublicationHistory"')) {
+        const mode = theme ? (publicationPolicy.themeHasPublications(theme) ? 'PUBLIC' : 'CONTACT') : null;
+        assert.deepEqual(params, ['2026-12-02', '2026-12-02', theme, mode, theme, '2026-12-02', '2026-12-02', theme, theme, mode]);
+        return theme ? [{ day: '2026-12-02', count: 10 }] : [];
+      }
+      const [now] = params;
       assert.match(sql, /COUNT\(DISTINCT \(subscription\."userId", subscription\."categoryId"\)\)/);
       assert.match(sql, /"expiresAt" > \?/);
       assert.match(sql, /subscriber\."deletedAt" IS NULL/);
@@ -82,6 +80,40 @@ test('обзор учитывает обе операции дохода, нед
     });
     if (theme) assert.ok(overview.overviewPublicationLabels[theme]);
   }
+});
+
+test('график показывает семь московских дней до выбранной даты и использует общую статистику публикаций', async () => {
+  const createdAt = { gte: new Date('2026-11-25T21:00:00Z'), lt: new Date('2026-12-02T21:00:00Z') };
+  const route = loadTs('src/app/api/admin/chart/route.ts', {
+    'next/server': next,
+    '@/lib/auth/admin-guard': { adminGuard: async () => null },
+    '@/lib/application-theme': themes,
+    '@/lib/admin-overview': overview,
+    '@/lib/admin-publication-stats': { readDailyPublicationCounts: async (_db, firstDay, lastDay, theme) => {
+      assert.deepEqual([firstDay, lastDay, theme], ['2026-11-26', '2026-12-02', 'news']);
+      return [{ day: '2026-11-26', count: 8 }, { day: '2026-12-02', count: 12 }];
+    } },
+    '@/lib/prisma': { prisma: {
+      setting: { findUnique: async () => ({ value: 'news' }) },
+      transaction: { findMany: async ({ where }) => {
+        assert.deepEqual(where.createdAt, createdAt);
+        return [{ createdAt: new Date('2026-12-01T21:00:00Z'), amount: 40 }];
+      } },
+      user: { findMany: async ({ where }) => {
+        assert.deepEqual(where.createdAt, createdAt);
+        return [{ createdAt: new Date('2026-12-01T20:59:59Z') }];
+      } },
+    } },
+  });
+  const response = await route.GET(new Request('https://app.example/api/admin/chart?date=2026-12-02&scope=overview'));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  const data = await response.json();
+  assert.equal(data.publicationLabel, 'Новые новости');
+  assert.deepEqual(data.overview.map(day => day.leads), [8, 0, 0, 0, 0, 0, 12]);
+  assert.equal(data.overview[5].users, 1);
+  assert.equal(data.overview[6].revenue, 40);
+  assert.equal((await route.GET(new Request('https://app.example/api/admin/chart?date=2026-11-31'))).status, 400);
 });
 
 test('обзор запрещает доступ до чтения БД и возвращает 400 для некорректной даты', async () => {

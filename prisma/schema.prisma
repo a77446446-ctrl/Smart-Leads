@@ -423,3 +423,12 @@ model LeadDeletion {
 
   @@index([hiddenAt, id])
 }
+
+model DailyPublicationHistory {
+  day        DateTime @db.Date
+  theme      String
+  accessMode String
+  count      Int
+
+  @@id([day, theme, accessMode])
+}

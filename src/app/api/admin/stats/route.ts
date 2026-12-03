@@ -1,9 +1,9 @@
 import { adminGuard } from '@/lib/auth/admin-guard';
 import { readActiveApplicationTheme } from '@/lib/application-theme';
 import { overviewActivityWindowMs, overviewDayBounds, overviewDayKey, type AdminOverview } from '@/lib/admin-overview';
+import { readDailyPublicationCounts } from '@/lib/admin-publication-stats';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { themeHasPublications } from '@/lib/publication-policy';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,13 +12,13 @@ export async function GET(request: Request) {
   if (denied) return denied;
   try {
     const now = new Date();
-    const dateParam = new URL(request.url).searchParams.get('date');
-    const bounds = overviewDayBounds(dateParam ?? overviewDayKey(now));
+    const date = new URL(request.url).searchParams.get('date') ?? overviewDayKey(now);
+    const bounds = overviewDayBounds(date);
     if (!bounds) return NextResponse.json({ error: 'Укажите корректную дату' }, { status: 400 });
     const day = { gte: bounds.start, lt: bounds.end };
     const theme = await readActiveApplicationTheme(prisma);
 
-    const [revenue, newPublications, activeUsers, paid] = await Promise.all([
+    const [revenue, publications, activeUsers, paid] = await Promise.all([
       prisma.transaction.aggregate({
         where: {
           type: { in: ['BUY', 'SUBSCRIPTION'] },
@@ -26,19 +26,7 @@ export async function GET(request: Request) {
         },
         _sum: { amount: true },
       }),
-      prisma.lead.count({
-        where: {
-          createdAt: day,
-          deletedAt: null,
-          duplicateOfId: null,
-          ...(!theme ? {} : themeHasPublications(theme)
-            ? { accessMode: 'PUBLIC', publicationTheme: theme }
-            : { accessMode: 'CONTACT', OR: [
-              { publicationTheme: theme },
-              { publicationTheme: null, category: { is: { theme } } },
-            ] }),
-        },
-      }),
+      readDailyPublicationCounts(prisma, date, date, theme),
       prisma.user.count({
         where: {
           role: 'USER',
@@ -67,7 +55,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       theme,
       revenueForDay: revenue._sum.amount ?? 0,
-      newPublications,
+      newPublications: publications[0]?.count ?? 0,
       activeUsers,
       paidSubscriptions: paid[0]?.count ?? 0,
     } satisfies AdminOverview, { headers: { 'Cache-Control': 'private, no-store' } });

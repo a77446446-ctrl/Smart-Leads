@@ -128,7 +128,7 @@ export default function AdminDashboardPage() {
             <h3 className="font-bold text-[10px] uppercase tracking-[0.2em] text-zinc-400">ГРАФИК ДОХОДНОСТИ</h3>
           </div>
           <div className="flex-1 flex w-full h-full">
-            <DashboardChart />
+            <DashboardChart selectedDay={selectedDay} />
           </div>
         </div>
         
