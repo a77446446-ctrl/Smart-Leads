@@ -3,6 +3,7 @@ import test from 'node:test';
 import { loadTs } from './helpers/load-ts.mjs';
 
 const catalog = loadTs('src/lib/application-theme.ts', {});
+const routing = loadTs('src/lib/messenger-publication.ts', { '@/lib/application-theme': catalog });
 const bounded = loadTs('src/lib/bounded-json.ts', {});
 const origin = loadTs('src/lib/same-app-origin.ts', { '@/lib/app-origin': { getAppOrigin: () => 'https://app.example' } });
 const request = (body, headers = {}) => new Request('https://app.example/api/admin/application-theme', {
@@ -18,12 +19,14 @@ function harness() {
     findMany: async () => [...rows].map(([key, value]) => ({ key, value })),
     upsert: async ({ where, create, update }) => { if (unavailable) throw new Error('Ошибка базы'); rows.set(where.key, rows.has(where.key) ? update.value : create.value); },
   }, targetChat: { findMany: async () => [] } };
+  prisma.$transaction = operation => operation({ ...prisma, $executeRaw: async () => {} });
   const dependencies = {
     'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
     '@/lib/auth/admin-guard': { adminGuard: async () => denied ? Response.json({ error: 'Нет доступа' }, { status: 403 }) : null },
     '@/lib/prisma': { prisma }, '@/lib/application-theme': catalog,
     '@/lib/bounded-json': bounded, '@/lib/same-app-origin': origin,
-    '@/lib/instance-config': { isInstanceSettingKey: () => false },
+    '@/lib/instance-config': { isInstanceSettingKey: key => key.startsWith('instance_env_') },
+    '@/lib/messenger-publication': routing,
     '@/lib/ai-analysis-settings': loadTs('src/lib/ai-analysis-settings.ts', {}),
     '@/lib/admin-settings-keys': loadTs('src/lib/admin-settings-keys.ts', {
       '@/lib/ai-analysis-settings': loadTs('src/lib/ai-analysis-settings.ts', {}),
@@ -43,8 +46,13 @@ test('тема сохраняется в базе и читается новым
     const response = await h.route().GET();
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await response.json(), { theme: theme.id });
-    assert.equal(h.rows.size, 1);
+    assert.equal(h.rows.size, 2);
   }
+  const revision = h.rows.get(routing.publicationThemeRevisionKey);
+  await h.route().POST(request({ theme: 'free' }));
+  assert.equal(h.rows.get(routing.publicationThemeRevisionKey), revision);
+  await h.route().POST(request({ theme: 'news' }));
+  assert.notEqual(h.rows.get(routing.publicationThemeRevisionKey), revision);
 });
 
 test('несколько тем, неизвестная тема и лишние поля не заменяют сохранённый выбор', async () => {

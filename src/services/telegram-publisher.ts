@@ -7,6 +7,7 @@ import { getAppOrigin } from '@/lib/app-origin';
 import { hasValidImageSignature, MAX_IMAGE_BYTES } from '@/lib/image-upload';
 import { readTelegramPublishingConfig } from '@/lib/instance-config';
 import { MAX_LEAD_PHOTOS, mediaPath } from '@/lib/lead-media';
+import { publicationSettingsLockId, readMessengerPublication, telegramPublicationFilter } from '@/lib/messenger-publication';
 import { prisma } from '@/lib/prisma';
 import { sendTelegramPublication, telegramPublicationMessage, TelegramPublishError } from '@/lib/telegram-bot-publishing';
 import { readPublicationSpeechEnabled } from '@/lib/publication-speech-config';
@@ -17,20 +18,22 @@ const CLAIM_MS = 30_000;
 const PHOTO_GRACE_MS = 15_000;
 const readyPhoto = { ready: true, mimeType: { startsWith: 'image/' } } satisfies Prisma.LeadMediaWhereInput;
 
-async function claimPublication(chatId: string, themes: string[]) {
+async function claimPublication(config: Awaited<ReturnType<typeof readTelegramPublishingConfig>>) {
+  const { chatId } = config;
   return prisma.$transaction(async tx => {
     const [lease] = await tx.$queryRaw<{ acquired: boolean }[]>`
-      SELECT pg_try_advisory_xact_lock(hashtext('smart-leads:telegram-publication'), hashtext(${chatId})) AS acquired
+      SELECT pg_try_advisory_xact_lock_shared(${publicationSettingsLockId})
+        AND pg_try_advisory_xact_lock(hashtext('smart-leads:telegram-publication'), hashtext(${chatId})) AS acquired
     `;
     if (!lease?.acquired) return null;
+    const publicationFilter = telegramPublicationFilter(await readMessengerPublication(tx, 'telegram'), config);
+    if (!publicationFilter) return null;
     const now = new Date();
     const where: Prisma.LeadWhereInput = {
       status: 'NEW', deletedAt: null, duplicateOfId: null,
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       AND: [
-        ...(themes.length ? [{ OR: [
-          { publicationTheme: { in: themes } }, { publicationTheme: null, category: { is: { theme: { in: themes } } } },
-        ] }] : []),
+        publicationFilter,
         // Парсер прикрепляет фото после записи лида. Даём ему время закончить сохранение.
         { OR: [
           { accessMode: { not: 'PUBLIC' } }, { category: { is: { capturePhotos: false } } },
@@ -64,13 +67,14 @@ async function claimPublication(chatId: string, themes: string[]) {
     });
     if (!lead) return null;
 
+    const origin = getAppOrigin();
     const availableAt = new Date(now.getTime() + CLAIM_MS);
     const data = { status: 'SENDING', availableAt, lastError: null };
     await tx.telegramDelivery.upsert({
       where: { chatId_leadId: { chatId, leadId: lead.id } },
       create: { chatId, leadId: lead.id, ...data }, update: data,
     });
-    return { lead, availableAt };
+    return { lead, availableAt, origin };
   });
 }
 
@@ -100,15 +104,14 @@ async function readPublicationPhoto(lead: { accessMode: string; media: { id: str
 
 export async function publishNextTelegramLead() {
   const config = await readTelegramPublishingConfig();
-  if (!config.enabled || !isTelegramBotToken(config.token) || !isTelegramGroupId(config.chatId)) return;
-  const origin = getAppOrigin();
-  const claim = await claimPublication(config.chatId, config.themes);
+  if (!isTelegramBotToken(config.token) || !isTelegramGroupId(config.chatId)) return;
+  const claim = await claimPublication(config);
   if (!claim) return;
 
   const [photo, speechEnabled] = await Promise.all([
     readPublicationPhoto(claim.lead), readPublicationSpeechEnabled().catch(() => false),
   ]);
-  const message = telegramPublicationMessage(claim.lead, origin, speechEnabled, config.appEmojiId);
+  const message = telegramPublicationMessage(claim.lead, claim.origin, speechEnabled, config.appEmojiId);
   let failure: TelegramPublishError | null = null;
   try {
     await sendTelegramPublication(config.token, config.chatId, message, photo);

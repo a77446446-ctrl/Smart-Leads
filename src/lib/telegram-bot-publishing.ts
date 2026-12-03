@@ -49,19 +49,26 @@ export function telegramPublicationMessage(lead: Publication, origin: string, sp
     description = description.slice(firstLine.length).trimStart();
   }
   const city = knownLeadCity(lead.city);
-  const header = [title, truncate(lead.category.name, 100), city && truncate(prepare(city), 100)].filter(Boolean).join('\n');
+  const categoryName = truncate(lead.category.name.replace(/\s+/gu, ' ').trim(), 100);
+  const cityName = city ? truncate(prepare(city).replace(/\s+/gu, ' ').trim(), 100) : '';
   const formatBody = (limit: number, newline = '\n') => {
-    const normalizeLines = (text: string) => text.replace(/\r\n?|\n/g, newline);
-    const prefix = normalizeLines(header);
-    const paragraphs = normalizeLines(description);
-    const separator = newline.repeat(2);
-    const body = truncate(paragraphs, limit - prefix.length - separator.length);
-    return prefix + (body ? separator + body : '');
+    const gap = newline.repeat(2);
+    const category = categoryName ? `🏷 Категория: ${categoryName}${gap}` : '';
+    const location = cityName ? `${gap}📍 Город: ${cityName}` : '';
+    const body = truncate(description.replace(/\r\n?|\n/g, newline), limit - category.length - title.length - location.length - gap.length);
+    return {
+      text: category + title + (body ? gap + body : '') + location,
+      entities: [{ type: 'bold', offset: category.length, length: title.length }],
+    };
   };
+  const plain = formatBody(MESSAGE_LIMIT);
+  // Multipart приводит переводы строк к CRLF, поэтому диапазоны подписи считаем отдельно.
+  const photo = formatBody(CAPTION_LIMIT, '\r\n');
   return {
-    text: formatBody(MESSAGE_LIMIT),
-    caption: formatBody(CAPTION_LIMIT, '\r\n'),
-    entities: [{ type: 'bold', offset: 0, length: title.length }],
+    text: plain.text,
+    entities: plain.entities,
+    caption: photo.text,
+    captionEntities: photo.entities,
     button: { text: isPublic ? 'В приложение' : 'Контакт в приложении', url: new URL(publicationPath(lead.id), origin).href, ...(speechEnabled ? {} : { style: 'primary' }) },
     speechButton: speechEnabled ? { text: '🔊 Озвучка', url: new URL(publicationPath(lead.id, true), origin).href, style: 'primary' } : null,
     appEmojiId: isTelegramEmojiId(appEmojiId) ? appEmojiId : '',
@@ -187,7 +194,7 @@ export async function sendTelegramPublication(
         form.set('chat_id', chatId);
         form.set('photo', photo, `photo.${photo.type === 'image/jpeg' ? 'jpg' : photo.type.slice('image/'.length)}`);
         form.set('caption', message.caption);
-        form.set('caption_entities', JSON.stringify(message.entities));
+        form.set('caption_entities', JSON.stringify(message.captionEntities));
         form.set('reply_markup', JSON.stringify(markup));
         return sendTelegramMessage(token, 'sendPhoto', form, AbortSignal.timeout(15_000));
       });

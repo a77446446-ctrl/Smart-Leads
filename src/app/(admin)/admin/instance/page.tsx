@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { APPLICATION_THEMES } from '@/lib/application-theme';
 import { MaxPublicationSettings } from '@/components/MaxPublicationSettings';
+import { MessengerPublicationRouting } from '@/components/MessengerPublicationRouting';
 
 type Field = { value: string; configured: boolean };
 type Snapshot = Record<string, Field>;
@@ -31,10 +31,7 @@ function hasFieldChanges(field: Definition, saved: Field | undefined, draft: str
   const value = valueToSave(field.key, draft);
   if (field.secret) return Boolean(value);
   if (field.key === 'MAX_BOT_USERNAME' && value && !maxBotUsernamePattern.test(value)) return false;
-  if (field.key === 'TELEGRAM_PUBLISH_THEMES') {
-    return value.split(',').sort().join(',') !== saved.value.split(',').sort().join(',');
-  }
-  const savedValue = instanceDraftValue(field.key, saved.value).trim() || (field.key === 'TELEGRAM_PUBLISH_ENABLED' ? 'false' : '');
+  const savedValue = instanceDraftValue(field.key, saved.value).trim();
   return value !== savedValue;
 }
 
@@ -65,13 +62,11 @@ const groups: Array<{ title: string; description: string; fields: Definition[] }
     ],
   },
   {
-    title: 'Telegram · Публикация лидов', description: 'Добавьте бота в группу с правом отправки сообщений или в администраторы канала с правом публикации. После включения бот отправит действующие лиды выбранных тем и продолжит отправлять новые.',
+    title: 'Telegram · Публикация лидов', description: 'Добавьте бота в группу с правом отправки сообщений или в администраторы канала с правом публикации.',
     fields: [
       { key: 'TELEGRAM_BOT_TOKEN', label: 'Токен бота Telegram', hint: 'Токен Bot API из BotFather. Сохраните его перед пробной отправкой.', secret: true },
       { key: 'TELEGRAM_PUBLISH_CHAT_ID', label: 'ID группы или канала', hint: 'Вставьте отрицательное число. Например, для ссылки t.me/c/1234567890/42 ID будет -1001234567890.' },
       { key: 'TELEGRAM_PUBLISH_EMOJI_ID', label: 'Фирменная иконка приложения', hint: 'Необязательно. Добавьте изображение аватара в набор пользовательских эмодзи через @Stickers и укажите его числовой custom_emoji_id. Иконка появится на кнопке открытия, если Telegram разрешает боту использовать её в этом чате.', placeholder: 'ID пользовательского эмодзи' },
-      { key: 'TELEGRAM_PUBLISH_THEMES', label: 'Темы для публикации', hint: 'Если ничего не выбрано, публикуются все темы.' },
-      { key: 'TELEGRAM_PUBLISH_ENABLED', label: 'Автопубликация', hint: 'Сохраните токен и ID чата. Когда пробное сообщение появится в Telegram, выберите «Включена» и нажмите «Сохранить».' },
     ],
   },
   {
@@ -218,7 +213,6 @@ export default function InstancePage() {
             ? 'Введите только никнейм бота, как в примере выше.'
             : invalidStoredNickname ? 'В текущей настройке не найден корректный никнейм. Введите никнейм вашего бота и сохраните.' : '';
           const description = fieldMessage ? `${hintId} ${field.key}-message` : hintId;
-          const selectedThemes = value.split(',').filter(Boolean);
           const saving = busy === field.key;
           const fieldBusy = Boolean(busy) || (field.key.startsWith('MAX_') && maxPublicationBusy);
           const feedback = fieldFeedback?.key === field.key ? fieldFeedback : null;
@@ -231,20 +225,6 @@ export default function InstancePage() {
             <select id={field.key} aria-describedby={description} value={value || 'SOLE_PROPRIETOR'} onChange={event => change(event.target.value)} className={controlClass}>
               <option value="SOLE_PROPRIETOR">ИП</option><option value="COMPANY">Организация</option><option value="SELF_EMPLOYED">Самозанятый без ИП</option>
             </select>
-          ) : field.key === 'TELEGRAM_PUBLISH_ENABLED' ? (
-            <select id={field.key} aria-describedby={description} value={value || 'false'} onChange={event => change(event.target.value)} className={controlClass}>
-              <option value="false">Выключена</option><option value="true">Включена</option>
-            </select>
-          ) : field.key === 'TELEGRAM_PUBLISH_THEMES' ? (
-            <div id={field.key} role="group" aria-label={label} aria-describedby={description} className="grid w-full gap-2 sm:grid-cols-2">
-              {APPLICATION_THEMES.map(theme => {
-                const checked = selectedThemes.includes(theme.id);
-                return <label key={theme.id} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={checked} onChange={() => change((checked ? selectedThemes.filter(id => id !== theme.id) : [...selectedThemes, theme.id]).join(','))} />
-                  {theme.name}
-                </label>;
-              })}
-            </div>
           ) : (
             <input id={field.key} aria-describedby={description} aria-invalid={invalidNickname || undefined}
               type={field.secret ? 'password' : 'text'} autoComplete="off" disabled={inactive} value={inactive ? '' : value}
@@ -253,7 +233,7 @@ export default function InstancePage() {
               className={`${controlClass} placeholder:text-zinc-400 disabled:opacity-40`} />
           );
           return <div key={field.key} className="border-t border-zinc-700 pt-5">
-            {field.key === 'TELEGRAM_PUBLISH_THEMES' ? <p className="text-sm font-bold">{label}</p> : <label htmlFor={field.key} className="block text-sm font-bold">{label}</label>}
+            <label htmlFor={field.key} className="block text-sm font-bold">{label}</label>
             <p id={hintId} className="mt-1 text-xs text-zinc-400">{inactive ? 'Поле доступно для ИП и организаций.' : field.hint}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {control}
@@ -296,7 +276,9 @@ export default function InstancePage() {
           maxConfigured={Boolean(snapshot.MAX_BOT_TOKEN?.configured && snapshot.MAX_WEBHOOK_SECRET?.configured)}
           credentialsRevision={maxCredentialsRevision} onBusyChange={setMaxPublicationBusy} />
       </>}
-      {group.title === 'Telegram · Публикация лидов' && <div className="mt-6 space-y-3">
+      {group.title === 'Telegram · Публикация лидов' && <div className="mt-6 space-y-4 border-t border-zinc-700 pt-5">
+        <MessengerPublicationRouting messenger="telegram" key={snapshot.TELEGRAM_PUBLISH_CHAT_ID?.value ?? ''}
+          credentialsReady={Boolean(snapshot.TELEGRAM_BOT_TOKEN?.configured && snapshot.TELEGRAM_PUBLISH_CHAT_ID?.configured)} disabled={Boolean(busy)} />
         <div className="flex flex-wrap gap-2">
           <div className="max-w-xs">
             <button type="button" aria-describedby="telegram-test-hint" disabled={Boolean(busy) || !snapshot.TELEGRAM_BOT_TOKEN?.configured || !snapshot.TELEGRAM_PUBLISH_CHAT_ID?.configured} onClick={testTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">{busy === 'telegram-test' ? 'Отправляем…' : 'Отправить пробное сообщение'}</button>

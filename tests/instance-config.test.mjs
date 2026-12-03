@@ -87,10 +87,11 @@ test('самозанятый указывает реальные имя, ИНН 
   assert.deepEqual(missingLegalFields('COMPANY', values), ['LEGAL_REGISTRATION_ID', 'LEGAL_ADDRESS']);
 });
 
-test('сохранение доступно только при изменении значения, набора тем или замене секрета', () => {
+test('сохранение полей интеграций доступно при изменении значения или замене секрета', () => {
   const { hasFieldChanges } = loadTs('src/app/(admin)/admin/instance/page.tsx', {
     '@/lib/application-theme': {},
     '@/components/MaxPublicationSettings': {},
+    '@/components/MessengerPublicationRouting': {},
   }, 'exports.hasFieldChanges = hasFieldChanges;');
   const saved = value => ({ value, configured: Boolean(value) });
   const shop = { key: 'YOOKASSA_SHOP_ID' };
@@ -98,16 +99,6 @@ test('сохранение доступно только при изменени
   assert.equal(hasFieldChanges(shop, saved('123'), ' 123 '), false);
   assert.equal(hasFieldChanges(shop, saved('123'), '456'), true);
   assert.equal(hasFieldChanges(shop, saved('123'), ''), true);
-
-  const themes = { key: 'TELEGRAM_PUBLISH_THEMES' };
-  assert.equal(hasFieldChanges(themes, saved('news,jobs'), 'jobs,news'), false);
-  assert.equal(hasFieldChanges(themes, saved('news,jobs'), 'news'), true);
-  assert.equal(hasFieldChanges(themes, saved('news'), ''), true);
-  assert.equal(hasFieldChanges(themes, saved(''), ''), false);
-
-  const enabled = { key: 'TELEGRAM_PUBLISH_ENABLED' };
-  assert.equal(hasFieldChanges(enabled, saved(''), 'false'), false);
-  assert.equal(hasFieldChanges(enabled, saved('true'), 'false'), true);
 
   const secret = { key: 'TELEGRAM_CLIENT_SECRET', secret: true };
   assert.equal(hasFieldChanges(secret, { value: '', configured: true }, ' '), false);
@@ -118,6 +109,7 @@ test('заполнитель никнейма MAX остаётся подска�
   const { hasFieldChanges, instanceDraftValue } = loadTs('src/app/(admin)/admin/instance/page.tsx', {
     '@/lib/application-theme': {},
     '@/components/MaxPublicationSettings': {},
+    '@/components/MessengerPublicationRouting': {},
   }, 'exports.hasFieldChanges = hasFieldChanges; exports.instanceDraftValue = instanceDraftValue;');
   const field = { key: 'MAX_BOT_USERNAME' };
   const invalid = 'Никнейм MAX-бота этого клиента';
@@ -136,6 +128,9 @@ test('поля интеграций связаны с видимыми подс�
     '@/lib/application-theme': loadTs('src/lib/application-theme.ts', {}),
     '@/components/MaxPublicationSettings': loadTs('src/components/MaxPublicationSettings.tsx', {
       '@/lib/admin-category-publication': loadTs('src/lib/admin-category-publication.ts', {}),
+    }),
+    '@/components/MessengerPublicationRouting': loadTs('src/components/MessengerPublicationRouting.tsx', {
+      '@/lib/application-theme': loadTs('src/lib/application-theme.ts', {}),
     }),
   }, 'exports.groups = groups;');
   const html = renderToStaticMarkup(React.createElement(InstancePage));

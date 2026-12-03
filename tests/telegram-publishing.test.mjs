@@ -14,6 +14,7 @@ import * as imageUpload from '../src/lib/image-upload.ts';
 import * as publicationLinks from '../src/lib/publication-links.ts';
 
 const settings = loadTs('src/lib/telegram-publishing-settings.ts', { '@/lib/application-theme': themes });
+const routing = loadTs('src/lib/messenger-publication.ts', { '@/lib/application-theme': themes });
 const loadPublishing = telegramHttp => loadTs('src/lib/telegram-bot-publishing.ts', {
   'server-only': {},
   '@/lib/auth/telegram-http': telegramHttp,
@@ -56,7 +57,7 @@ test('Telegram скрывает закрытый контакт, огранич�
   const message = telegramPublicationMessage(lead, origin);
   assert.doesNotMatch(message.text, /79991234567|@contact_me/);
   assert.ok(message.text.length <= 4096);
-  assert.match(message.text, /…$/);
+  assert.match(message.text, /…\n\n📍 Город: Москва$/);
   assert.equal(message.button.text, 'Контакт в приложении');
   assert.equal(message.button.url, `${origin}/dashboard?lead=public-id`);
   assert.equal(message.button.style, undefined);
@@ -66,13 +67,15 @@ test('Telegram скрывает закрытый контакт, огранич�
   const news = telegramPublicationMessage({ ...lead, title: '🎨 Открылась выставка', rawText: '🎨 Открылась выставка:\nПублика принимает участие.', accessMode: 'PUBLIC', publicationTheme: 'news' }, origin);
   assert.equal(news.button.text, 'В приложение');
   assert.equal(news.text.match(/Открылась выставка/g)?.length, 1);
-  for (const content of [news.text, news.caption]) {
-    assert.match(content, /Публика принимает участие\.$/);
-    assert.deepEqual(news.entities, [{ type: 'bold', offset: 0, length: '🎨 Открылась выставка'.length }]);
+  for (const [content, entities] of [[news.text, news.entities], [news.caption, news.captionEntities]]) {
+    assert.match(content.replaceAll('\r\n', '\n'), /^🏷 Категория: Водители\n\n🎨 Открылась выставка\n\nПублика принимает участие\.\n\n📍 Город: Москва$/);
+    const [{ offset, length }] = entities;
+    assert.equal(content.slice(offset, offset + length), '🎨 Открылась выставка');
   }
   assert.ok(message.caption.length <= 1024);
-  assert.match(message.caption, /…$/);
+  assert.match(message.caption, /…\r\n\r\n📍 Город: Москва$/);
   assert.doesNotMatch(message.caption, /79991234567|@contact_me/);
+  assert.doesNotMatch(telegramPublicationMessage({ ...lead, city: 'Не указан' }, origin).text, /Город:/);
 });
 
 test('Telegram отправляет сообщение в указанный чат и различает лимит и неоднозначную ошибку', async context => {
@@ -144,7 +147,7 @@ test('фото загружается в одном посте с подпись
   assert.equal(form.get('photo').name, 'photo.png');
   assert.deepEqual(Buffer.from(await form.get('photo').arrayBuffer()), PNG);
   assert.equal(form.get('caption'), message.caption);
-  assert.deepEqual(JSON.parse(form.get('caption_entities')), message.entities);
+  assert.deepEqual(JSON.parse(form.get('caption_entities')), message.captionEntities);
   assert.deepEqual(JSON.parse(form.get('reply_markup')).inline_keyboard, [[message.button, message.speechButton]]);
 
   fetchMock.mock.mockImplementation(async url => url.endsWith('/sendPhoto')
@@ -200,18 +203,26 @@ test('фоновая доставка берёт первую читаемую �
   const selected = [];
   const updates = [];
   let speechEnabled = true;
+  const rule = { theme: 'news', revision: 'v1', enabled: true, mode: 'selected', categoryIds: ['crime'], chatId, since: '2026-12-01T00:00:00.000Z' };
+  let revision = 'v1';
   const { publishNextTelegramLead } = loadTs('src/services/telegram-publisher.ts', {
     'server-only': {},
     '@/lib/app-origin': { getAppOrigin: () => origin },
     '@/lib/image-upload': imageUpload,
     '@/lib/instance-config': { readTelegramPublishingConfig: async () => ({ token, chatId, enabled: true, themes: ['news'], appEmojiId: '5368324170671202286' }) },
     '@/lib/lead-media': leadMedia,
+    '@/lib/messenger-publication': routing,
     '@/lib/publication-speech-config': { readPublicationSpeechEnabled: async () => speechEnabled },
     '@/lib/telegram-publishing-settings': settings,
     '@/lib/telegram-bot-publishing': { sendTelegramPublication, telegramPublicationMessage, TelegramPublishError },
     '@/lib/prisma': { prisma: {
       $transaction: operation => operation({
         $queryRaw: async () => [{ acquired: true }],
+        setting: { findMany: async () => [
+          { key: themes.APPLICATION_THEME_SETTING_KEY, value: 'news' },
+          { key: routing.publicationThemeRevisionKey, value: revision },
+          { key: routing.publicationRuleKey('telegram'), value: JSON.stringify(rule) },
+        ] },
         telegramDelivery: { updateMany: async () => {}, findFirst: async () => null, upsert: async () => {} },
         lead: { findFirst: async query => { selected.push(query); return lead; } },
       }),
@@ -240,7 +251,12 @@ test('фоновая доставка берёт первую читаемую �
   assert.equal(closedMessage.reply_markup.inline_keyboard[0][0].text, 'Контакт в приложении');
   assert.equal(selected[0].select.media.where.ready, true);
   assert.equal(selected[0].select.media.orderBy.position, 'asc');
+  assert.deepEqual(selected[0].where.AND[0].categoryId, { in: ['crime'] });
+  assert.deepEqual(selected[0].where.AND[0].createdAt, { gte: new Date(rule.since) });
   assert.deepEqual(updates, ['SENT', 'SENT']);
+  revision = 'v2';
+  await publishNextTelegramLead();
+  assert.equal(fetchMock.mock.callCount(), 2);
 });
 
 test('проверка и отправка используют прокси Telegram, а повтор разрешён только после определённого отказа подключения', async context => {
@@ -311,7 +327,8 @@ test('ручные проверка и пробная отправка рабо�
     'next/server': { NextResponse: Response },
     '@/lib/auth/admin-guard': { adminGuard: async () => null },
     '@/lib/instance-config': { readTelegramPublishingConfig: async () => ({ token, chatId, enabled: false }) },
-    '@/lib/prisma': { prisma: { telegramDelivery: { findFirst: async () => null } } },
+    '@/lib/messenger-publication': routing,
+    '@/lib/prisma': { prisma: { setting: { findMany: async () => [] }, telegramDelivery: { findFirst: async () => null } } },
     '@/lib/same-app-origin': { isSameAppOrigin: () => true },
     '@/lib/telegram-publishing-settings': settings,
     '@/lib/telegram-bot-publishing': {
@@ -334,4 +351,57 @@ test('ручные проверка и пробная отправка рабо�
   assert.equal(sent, 0);
   assert.deepEqual(await (await POST(new Request(origin))).json(), { ok: true });
   assert.equal(sent, 1);
+});
+
+test('рубрики Telegram сохраняются независимо от MAX и требуют подтверждения после смены темы', async () => {
+  const topic = themes.APPLICATION_THEME_SETTING_KEY;
+  const revision = routing.publicationThemeRevisionKey;
+  const maxKey = routing.publicationRuleKey('max');
+  const rows = new Map([[topic, 'news'], [revision, 'one'], [maxKey, 'настройки MAX']]);
+  const categoryRows = [{ id: 'crime', name: 'Криминал', theme: 'news' }, { id: 'delivery', name: 'Перевозки', theme: 'orders' }];
+  const prisma = {
+    $executeRaw: async () => {},
+    $transaction: operation => operation(prisma),
+    setting: {
+      findMany: async ({ where }) => where.key.in.filter(key => rows.has(key)).map(key => ({ key, value: rows.get(key) })),
+      upsert: async ({ where, create }) => rows.set(where.key, create.value),
+    },
+    category: {
+      findMany: async ({ where }) => categoryRows.filter(row => row.theme === where.theme),
+      count: async ({ where }) => categoryRows.filter(row => row.theme === where.theme && where.id.in.includes(row.id)).length,
+    },
+  };
+  const { GET, POST } = loadTs('src/app/api/admin/publication-routing/route.ts', {
+    'next/server': { NextResponse: Response },
+    '@/lib/auth/admin-guard': { adminGuard: async () => null },
+    '@/lib/bounded-json': loadTs('src/lib/bounded-json.ts', {}),
+    '@/lib/instance-config': { readTelegramPublishingConfig: async () => ({ token, chatId, enabled: true, themes: ['news'] }) },
+    '@/lib/messenger-publication': routing,
+    '@/lib/prisma': { prisma },
+    '@/lib/same-app-origin': { isSameAppOrigin: () => true },
+    '@/lib/telegram-publishing-settings': settings,
+  });
+  const request = body => new Request(`${origin}/api/admin/publication-routing?messenger=telegram`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const get = () => GET(new Request(`${origin}/api/admin/publication-routing?messenger=telegram`)).then(response => response.json());
+  const input = { theme: 'news', revision: 'one', mode: 'selected', categoryIds: ['crime'], enabled: true, chatId };
+  assert.equal((await POST(request({ ...input, categoryIds: ['delivery'] }))).status, 409);
+  const saved = await POST(request(input));
+  assert.equal(saved.status, 200);
+  const { rule } = await saved.json();
+  assert.deepEqual(rule.categoryIds, ['crime']);
+  assert.equal(rows.get(maxKey), 'настройки MAX');
+  assert.equal((await get()).paused, false);
+
+  rows.set(topic, 'orders');
+  rows.set(revision, 'two');
+  assert.equal((await POST(request(input))).status, 409);
+  assert.deepEqual((await get()).categories.map(row => row.id), ['delivery']);
+  assert.equal((await get()).paused, true);
+  rows.set(topic, 'news');
+  rows.set(revision, 'three');
+  assert.equal((await get()).rule, null);
+  assert.equal(routing.publicationRuleWhere({ ...rule, mode: 'all' }).categoryId, undefined);
+  assert.deepEqual(routing.publicationRuleWhere({ ...rule, categoryIds: [] }).categoryId, { in: [] });
 });
