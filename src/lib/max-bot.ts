@@ -179,11 +179,11 @@ function formatHiddenContacts(text: string): string {
 
 
 /** Ограничиваем только сообщение MAX; полный текст остаётся доступен в приложении. */
-function composeLeadMessage(header: string[], body: string, footer: string[]): string {
+function composeLeadMessage(header: string[], body: string, footer: string[] = []): string {
   const prefix = truncate(header.join('\n'), 900) + '\n\n';
-  const suffix = '\n\n' + footer.join('\n');
-  if (prefix.length + body.length + suffix.length <= MAX_MESSAGE_LIMIT) return prefix + body + suffix;
-  const notice = '\n\nПоказан фрагмент. Полное объявление — в приложении.';
+  const suffix = footer.length ? '\n\n' + footer.join('\n') : '';
+  if (prefix.length + body.length + suffix.length <= MAX_MESSAGE_LIMIT) return (prefix + body + suffix).trimEnd();
+  const notice = footer.length ? '\n\nПоказан фрагмент. Полное объявление — в приложении.' : '';
   const available = Math.max(0, MAX_MESSAGE_LIMIT - prefix.length - suffix.length - notice.length - 1);
   let excerpt = body.slice(0, available).replace(/[\uD800-\uDBFF]$/, '');
   const boundary = excerpt.lastIndexOf('\n');
@@ -204,17 +204,15 @@ export function buildLeadTeaserMessage(lead: LeadMessageData): MaxMessagePayload
     '',
     '🗂️ Категория: ' + lead.category.name,
     '📍 Город: ' + (lead.city?.toUpperCase() === 'НЕ УКАЗАН' ? 'в тексте объявления' : lead.city),
-  ], description, [
     'Доступ к контакту: ' + priceLabel(lead),
     'Контакт скрыт до получения лида.',
-    '🔷 Официальное приложение Smart Leads — подробности и подписки по кнопке ниже.',
-  ]);
+  ], description);
 
   const buttons = [];
   if (mapLinks.length > 0) {
     buttons.push({ text: '🗺️ Карта объекта', url: mapLinks[0] });
   }
-  buttons.push({ text: '[ ЗАБРАТЬ КОНТАКТ ]', url: buildMaxMiniAppLink(`lead_${lead.id}`) });
+  buttons.push({ text: 'В приложение', url: buildMaxMiniAppLink(`lead_${lead.id}`) });
 
   return {
     text,

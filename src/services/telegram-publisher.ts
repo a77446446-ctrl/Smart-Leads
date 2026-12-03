@@ -4,7 +4,6 @@ import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import type { Prisma } from '@prisma/client';
 import { getAppOrigin } from '@/lib/app-origin';
-import { getBranding } from '@/lib/branding-server';
 import { hasValidImageSignature, MAX_IMAGE_BYTES } from '@/lib/image-upload';
 import { readTelegramPublishingConfig } from '@/lib/instance-config';
 import { MAX_LEAD_PHOTOS, mediaPath } from '@/lib/lead-media';
@@ -106,10 +105,10 @@ export async function publishNextTelegramLead() {
   const claim = await claimPublication(config.chatId, config.themes);
   if (!claim) return;
 
-  const [branding, photo, speechEnabled] = await Promise.all([
-    getBranding(), readPublicationPhoto(claim.lead), readPublicationSpeechEnabled().catch(() => false),
+  const [photo, speechEnabled] = await Promise.all([
+    readPublicationPhoto(claim.lead), readPublicationSpeechEnabled().catch(() => false),
   ]);
-  const message = telegramPublicationMessage(claim.lead, origin, branding.name, speechEnabled, config.appEmojiId);
+  const message = telegramPublicationMessage(claim.lead, origin, speechEnabled, config.appEmojiId);
   let failure: TelegramPublishError | null = null;
   try {
     await sendTelegramPublication(config.token, config.chatId, message, photo);

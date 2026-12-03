@@ -11,7 +11,6 @@ import * as leadLocation from '../src/lib/lead-location.ts';
 import * as contacts from '../src/lib/redact-contact.ts';
 import * as leadMedia from '../src/lib/lead-media.ts';
 import * as imageUpload from '../src/lib/image-upload.ts';
-import * as branding from '../src/lib/branding.ts';
 import * as publicationLinks from '../src/lib/publication-links.ts';
 
 const settings = loadTs('src/lib/telegram-publishing-settings.ts', { '@/lib/application-theme': themes });
@@ -22,7 +21,6 @@ const loadPublishing = telegramHttp => loadTs('src/lib/telegram-bot-publishing.t
   '@/lib/lead-location': leadLocation,
   '@/lib/redact-contact': contacts,
   '@/lib/telegram-publishing-settings': settings,
-  '@/lib/branding': branding,
   '@/lib/publication-links': publicationLinks,
 });
 const { checkTelegramPublicationAccess, sendTelegramPublication, telegramPublicationMessage, TelegramPublishError } = loadPublishing(
@@ -57,26 +55,23 @@ test('Telegram скрывает закрытый контакт, огранич�
   };
   const message = telegramPublicationMessage(lead, origin);
   assert.doesNotMatch(message.text, /79991234567|@contact_me/);
-  assert.match(message.text, /Официальное приложение «Smart Leads»\nЧитайте и слушайте полный текст/);
   assert.ok(message.text.length <= 4096);
+  assert.match(message.text, /…$/);
+  assert.equal(message.button.text, 'Контакт в приложении');
   assert.equal(message.button.url, `${origin}/dashboard?lead=public-id`);
   assert.equal(message.button.style, undefined);
   assert.equal(message.speechButton.style, 'primary');
   assert.equal(message.speechButton.url, `${origin}/dashboard?lead=public-id&listen=1`);
 
-  const news = telegramPublicationMessage({ ...lead, title: '🎨 Открылась выставка', rawText: '🎨 Открылась выставка:\nПублика принимает участие.', accessMode: 'PUBLIC', publicationTheme: 'news' }, origin, 'Новости 24');
-  assert.equal(news.button.text, 'Открыть новость');
+  const news = telegramPublicationMessage({ ...lead, title: '🎨 Открылась выставка', rawText: '🎨 Открылась выставка:\nПублика принимает участие.', accessMode: 'PUBLIC', publicationTheme: 'news' }, origin);
+  assert.equal(news.button.text, 'В приложение');
   assert.equal(news.text.match(/Открылась выставка/g)?.length, 1);
-  assert.match(news.text, /Публика принимает участие/);
-  assert.match(news.caption, /🗞️ Официальное приложение «Новости 24»\r\nЧитайте и слушайте полный текст. Сохраняйте новости/);
-  for (const [content, entities] of [[news.text, news.entities], [news.caption, news.captionEntities]]) {
-    assert.ok(entities.every(entity => entity.type === 'bold'));
-    assert.deepEqual(entities.map(({ offset, length }) => content.slice(offset, offset + length)), [
-      '🎨 Открылась выставка', '🗞️ Официальное приложение «Новости 24»',
-    ]);
+  for (const content of [news.text, news.caption]) {
+    assert.match(content, /Публика принимает участие\.$/);
+    assert.deepEqual(news.entities, [{ type: 'bold', offset: 0, length: '🎨 Открылась выставка'.length }]);
   }
   assert.ok(message.caption.length <= 1024);
-  assert.match(message.caption, /Официальное приложение «Smart Leads»/);
+  assert.match(message.caption, /…$/);
   assert.doesNotMatch(message.caption, /79991234567|@contact_me/);
 });
 
@@ -149,7 +144,7 @@ test('фото загружается в одном посте с подпись
   assert.equal(form.get('photo').name, 'photo.png');
   assert.deepEqual(Buffer.from(await form.get('photo').arrayBuffer()), PNG);
   assert.equal(form.get('caption'), message.caption);
-  assert.deepEqual(JSON.parse(form.get('caption_entities')), message.captionEntities);
+  assert.deepEqual(JSON.parse(form.get('caption_entities')), message.entities);
   assert.deepEqual(JSON.parse(form.get('reply_markup')).inline_keyboard, [[message.button, message.speechButton]]);
 
   fetchMock.mock.mockImplementation(async url => url.endsWith('/sendPhoto')
@@ -208,7 +203,6 @@ test('фоновая доставка берёт первую читаемую �
   const { publishNextTelegramLead } = loadTs('src/services/telegram-publisher.ts', {
     'server-only': {},
     '@/lib/app-origin': { getAppOrigin: () => origin },
-    '@/lib/branding-server': { getBranding: async () => ({ name: 'Новости 24' }) },
     '@/lib/image-upload': imageUpload,
     '@/lib/instance-config': { readTelegramPublishingConfig: async () => ({ token, chatId, enabled: true, themes: ['news'], appEmojiId: '5368324170671202286' }) },
     '@/lib/lead-media': leadMedia,
@@ -233,16 +227,17 @@ test('фоновая доставка берёт первую читаемую �
   const [publicCall, closedCall] = fetchMock.mock.calls.map(call => call.arguments);
   assert.match(publicCall[0], /\/sendPhoto$/);
   assert.deepEqual(Buffer.from(await publicCall[1].body.get('photo').arrayBuffer()), PNG);
+  assert.match(publicCall[1].body.get('caption'), /Публика принимает участие\.$/);
   const publicButtons = JSON.parse(publicCall[1].body.get('reply_markup')).inline_keyboard;
   assert.equal(publicButtons.length, 1);
-  assert.equal(publicButtons[0][0].text, 'Открыть новость');
+  assert.equal(publicButtons[0][0].text, 'В приложение');
   assert.equal(publicButtons[0][0].icon_custom_emoji_id, '5368324170671202286');
   assert.equal(publicButtons[0][1].text, '🔊 Озвучка');
   assert.match(closedCall[0], /\/sendMessage$/);
   const closedMessage = JSON.parse(closedCall[1].body);
-  assert.match(closedMessage.text, /Официальное приложение «Новости 24»[\s\S]*условия получения контакта и подписки/);
-  assert.doesNotMatch(closedMessage.text, /слушайте/);
+  assert.match(closedMessage.text, /Публика принимает участие\.$/);
   assert.equal(closedMessage.reply_markup.inline_keyboard[0].length, 1);
+  assert.equal(closedMessage.reply_markup.inline_keyboard[0][0].text, 'Контакт в приложении');
   assert.equal(selected[0].select.media.where.ready, true);
   assert.equal(selected[0].select.media.orderBy.position, 'asc');
   assert.deepEqual(updates, ['SENT', 'SENT']);

@@ -239,7 +239,7 @@
     "scripts/proxy_runtime.py": "fa828a67f8b056c99ed648a3a8ffd857d74251bafd8ca78d14f6cb9c2624c36e",
     "src/services/max-parser.ts": "a8adcb9799ba5048c0f25c340cc59c0c35492678a1c5b7ab9ecc8feb253db645",
     "src/services/bot-outbox.ts": "bc506246071aebdfd65b05fe3bb8b6f440913522a00077eea48d23b6894185be",
-    "src/lib/max-bot.ts": "3a3c20deab840a9a65bb9f8c5cd97224b7b89598f07ce8dce13622628a993072",
+    "src/lib/max-bot.ts": "33c72928e6a0c9174a3d8d6993fe2d1ba57165e105b9d3f30393352135f6f5d8",
     "src/lib/parser-accounts.ts": "3c36cc176b5b464de09a12be0ead1d7052e9b22420fb1c98f90852497c9b8e3a",
     "src/lib/parser-lease.ts": "3750bb2af21fc996a8ed6a989498885d091bd7b17754b549859f6c1e4c889007",
     "src/app/api/webhooks/max/route.ts": "053bf6fdea08553459502a0a9cbfac80de6f03177af5547f1d9648ce89349606",

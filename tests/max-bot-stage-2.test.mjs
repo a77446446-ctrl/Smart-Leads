@@ -68,9 +68,11 @@ test('MAX добавляет озвучку к анонсу по настрой�
   const buttons = ({ payload }) => payload.attachments[0].payload.buttons.flat();
   assert.equal(channel.recipient, 'chat_id=-42');
   assert.equal(user.recipient, 'user_id=42');
-  assert.match(channel.payload.text, /Официальное приложение Smart Leads/);
+  assert.match(channel.payload.text, /Доступ к контакту: 90 ₽\nКонтакт скрыт до получения лида\.\n\nСвязь/);
+  assert.doesNotMatch(channel.payload.text, /Официальное приложение|подписки по кнопке/);
   assert.doesNotMatch(channel.payload.text, /999 123/);
   assert.equal(Object.hasOwn(channel.payload, 'leadSpeechUrl'), false);
+  assert.deepEqual(buttons(channel).map(button => button.text), ['В приложение', '🔊 Озвучка']);
   assert.deepEqual(buttons(channel).map(button => button.url), [
     `https://max.ru/PoDelamBot?startapp=lead_${id}`, `https://max.ru/PoDelamBot?startapp=listen_${id}`,
   ]);
@@ -394,13 +396,16 @@ test('длинное сообщение MAX сохраняет дословны�
     rawText: 'Требуются грузчики.\nОплата 4 500 ₽, ночная смена — 4 800 ₽.\n' +
       'Проезд не компенсируется. '.repeat(220) + '\nТелефон: +7 999 123-45-67\n67\n14:13\n💬 Комментарии',
   };
-  for (const payload of [bot.buildLeadTeaserMessage(lead), bot.buildPurchaseMessage(lead)]) {
+  const teaser = bot.buildLeadTeaserMessage(lead);
+  const purchase = bot.buildPurchaseMessage(lead);
+  for (const payload of [teaser, purchase]) {
     assert(payload.text.length <= 4000);
-    assert.match(payload.text, /Показан фрагмент. Полное объявление — в приложении/);
     assert.match(payload.text, /Оплата 4 500 ₽, ночная смена — 4 800 ₽/);
     assert.doesNotMatch(payload.text, /Посторонний старый|💬 Комментарии/);
   }
-  assert.doesNotMatch(bot.buildLeadTeaserMessage(lead).text, /999 123-45-67/);
+  assert.match(teaser.text, /…$/);
+  assert.doesNotMatch(teaser.text, /999 123-45-67/);
+  assert.match(purchase.text, /Показан фрагмент. Полное объявление — в приложении/);
 });
 
 test('объявление до лимита MAX передаётся полностью и не сокращается до 1200 символов', async () => {
@@ -412,6 +417,7 @@ test('объявление до лимита MAX передаётся полно
     category: { name: 'Работа', paymentMode: 'SINGLE' }, rawText,
   });
   assert(payload.text.includes(rawText));
+  assert.match(payload.text, /Питание предоставляется\.$/);
   assert.doesNotMatch(payload.text, /Показан фрагмент/);
   assert.match(payload.text, /Доступ к контакту: бесплатно/);
 

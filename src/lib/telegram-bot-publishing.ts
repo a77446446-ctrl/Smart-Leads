@@ -6,7 +6,6 @@ import { cleanLeadText } from '@/lib/lead-content';
 import { knownLeadCity } from '@/lib/lead-location';
 import { redactContactInfo, removeNewsContacts } from '@/lib/redact-contact';
 import { isTelegramBotToken, isTelegramEmojiId, isTelegramGroupId } from '@/lib/telegram-publishing-settings';
-import { DEFAULT_BRANDING } from '@/lib/branding';
 import { publicationPath } from '@/lib/publication-links';
 
 const MESSAGE_LIMIT = 4096;
@@ -37,7 +36,7 @@ function truncate(text: string, limit: number) {
   return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…';
 }
 
-export function telegramPublicationMessage(lead: Publication, origin: string, appName = DEFAULT_BRANDING.name, speechEnabled = true, appEmojiId = '') {
+export function telegramPublicationMessage(lead: Publication, origin: string, speechEnabled = true, appEmojiId = '') {
   const isPublic = lead.accessMode === 'PUBLIC';
   const isNews = isPublic && (lead.publicationTheme ?? lead.category.theme) === 'news';
   const prepare = isPublic ? isNews ? removeNewsContacts : (text: string) => text.trim() : redactContactInfo;
@@ -51,37 +50,19 @@ export function telegramPublicationMessage(lead: Publication, origin: string, ap
   }
   const city = knownLeadCity(lead.city);
   const header = [title, truncate(lead.category.name, 100), city && truncate(prepare(city), 100)].filter(Boolean).join('\n');
-  const brand = truncate(appName.replace(/\s+/gu, ' '), 80) || DEFAULT_BRANDING.name;
-  const appHeading = `${isNews ? '🗞️' : '🔷'} Официальное приложение «${brand}»`;
-  const benefits = isNews ? 'Сохраняйте новости и управляйте подписками.'
-    : isPublic ? 'Сохраняйте публикации и управляйте подписками.'
-    : 'В карточке доступны подробности, условия получения контакта и подписки.';
-  const invitation = `${speechEnabled ? 'Читайте и слушайте полный текст.' : 'Читайте полный текст.'} ${benefits}`;
   const formatBody = (limit: number, newline = '\n') => {
     const normalizeLines = (text: string) => text.replace(/\r\n?|\n/g, newline);
     const prefix = normalizeLines(header);
     const paragraphs = normalizeLines(description);
     const separator = newline.repeat(2);
-    const suffix = `${separator}${appHeading}${newline}${invitation}`;
-    const space = limit - prefix.length - suffix.length - separator.length;
-    const body = paragraphs.length > space ? truncate(paragraphs, space) : paragraphs;
-    const content = prefix + (body ? separator + body : '');
-    return {
-      text: content + suffix,
-      entities: [
-        { type: 'bold', offset: 0, length: title.length },
-        { type: 'bold', offset: content.length + separator.length, length: appHeading.length },
-      ],
-    };
+    const body = truncate(paragraphs, limit - prefix.length - separator.length);
+    return prefix + (body ? separator + body : '');
   };
-  const text = formatBody(MESSAGE_LIMIT);
-  const caption = formatBody(CAPTION_LIMIT, '\r\n');
   return {
-    text: text.text,
-    caption: caption.text,
-    entities: text.entities,
-    captionEntities: caption.entities,
-    button: { text: isNews ? 'Открыть новость' : 'Открыть приложение', url: new URL(publicationPath(lead.id), origin).href, ...(speechEnabled ? {} : { style: 'primary' }) },
+    text: formatBody(MESSAGE_LIMIT),
+    caption: formatBody(CAPTION_LIMIT, '\r\n'),
+    entities: [{ type: 'bold', offset: 0, length: title.length }],
+    button: { text: isPublic ? 'В приложение' : 'Контакт в приложении', url: new URL(publicationPath(lead.id), origin).href, ...(speechEnabled ? {} : { style: 'primary' }) },
     speechButton: speechEnabled ? { text: '🔊 Озвучка', url: new URL(publicationPath(lead.id, true), origin).href, style: 'primary' } : null,
     appEmojiId: isTelegramEmojiId(appEmojiId) ? appEmojiId : '',
   };
@@ -206,7 +187,7 @@ export async function sendTelegramPublication(
         form.set('chat_id', chatId);
         form.set('photo', photo, `photo.${photo.type === 'image/jpeg' ? 'jpg' : photo.type.slice('image/'.length)}`);
         form.set('caption', message.caption);
-        form.set('caption_entities', JSON.stringify(message.captionEntities));
+        form.set('caption_entities', JSON.stringify(message.entities));
         form.set('reply_markup', JSON.stringify(markup));
         return sendTelegramMessage(token, 'sendPhoto', form, AbortSignal.timeout(15_000));
       });
