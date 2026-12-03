@@ -4,6 +4,7 @@ import { buildMaxDisplayName, verifyMaxInitData } from '@/lib/auth/max-init-data
 import { createSessionToken, sessionCookie, type SessionRole } from '@/lib/auth/session';
 import { serializeCurrentUser } from '@/lib/auth/current-user';
 import { isConfiguredAdminMaxId } from '@/lib/auth/admin-config';
+import { readMaxLoginConfig } from '@/lib/instance-config';
 
 export const runtime = 'nodejs';
 
@@ -23,7 +24,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'MAX не передал данные авторизации' }, { status: 400 });
     }
 
-    const maxUser = verifyMaxInitData(body.initData, process.env.MAX_BOT_TOKEN || '');
+    const { token: botToken } = await readMaxLoginConfig();
+    const maxUser = verifyMaxInitData(body.initData, botToken);
     const displayName = buildMaxDisplayName(maxUser);
 
     const blocked = await prisma.blockedMaxUser.findUnique({

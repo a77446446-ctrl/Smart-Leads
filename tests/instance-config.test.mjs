@@ -8,6 +8,37 @@ import { loadTs } from './helpers/load-ts.mjs';
 
 const master = 'test-only-master-secret-with-at-least-32-chars';
 
+test('вход MAX читает сохранённые значения сразу, в том числе удаление токена', async t => {
+  const keys = ['instance_env_MAX_BOT_TOKEN', 'instance_env_MAX_BOT_USERNAME'];
+  const saved = new Map();
+  for (const [key, value] of Object.entries({ AUTH_SESSION_SECRET: master, MAX_BOT_TOKEN: 'old-token', MAX_BOT_USERNAME: '@old_bot' })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const { readMaxLoginConfig } = loadTs('src/lib/instance-config.ts', {
+    'server-only': {},
+    '@/lib/prisma': { prisma: { setting: { findMany: async ({ where }) => {
+      assert.deepEqual(where.key.in, keys);
+      return [...saved].map(([key, value]) => ({ key, value }));
+    } } } },
+    '@/lib/instance-secrets': { encryptInstanceValue, decryptInstanceValue },
+    '@/lib/telegram-publishing-settings': loadTs('src/lib/telegram-publishing-settings.ts', {
+      '@/lib/application-theme': loadTs('src/lib/application-theme.ts', {}),
+    }),
+  });
+
+  assert.deepEqual(await readMaxLoginConfig(), { token: 'old-token', username: 'old_bot' });
+  saved.set(keys[0], encryptInstanceValue('new-token', master));
+  saved.set(keys[1], encryptInstanceValue('new_bot', master));
+  assert.deepEqual(await readMaxLoginConfig(), { token: 'new-token', username: 'new_bot' });
+  saved.set(keys[0], encryptInstanceValue('', master));
+  assert.deepEqual(await readMaxLoginConfig(), { token: '', username: 'new_bot' });
+});
+
 test('секреты клиента шифруются, не раскрываются и требуют прежнего мастер-ключа', () => {
   const value = 'секрет-бота-123';
   const encrypted = encryptInstanceValue(value, master);

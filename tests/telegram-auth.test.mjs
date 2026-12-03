@@ -251,9 +251,12 @@ test('middleware и ошибка MAX сохраняют публичный до�
   assert.equal((await middleware(request)).headers.get('location'), 'https://client.example/dashboard');
   session = { role: 'ADMIN' };
   assert.equal((await middleware(request)).headers.get('location'), null);
+  let maxConfig = { token: '', username: '' };
   const max = loadTs('src/app/api/auth/max-link/route.ts', {
     '@/lib/app-origin': appOrigin,
-    '@/lib/max-bot': { buildMaxMiniAppLink: () => { throw new Error('Бот не настроен'); } },
+    '@/lib/instance-config': { readMaxLoginConfig: async () => maxConfig },
   });
   assert.equal((await max.GET(request)).headers.get('location'), 'https://client.example/login?error=max_not_configured');
+  maxConfig = { token: 'test-token', username: 'example_bot' };
+  assert.equal((await max.GET(request)).headers.get('location'), 'https://max.ru/example_bot?startapp');
 });

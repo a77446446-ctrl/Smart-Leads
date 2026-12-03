@@ -110,21 +110,34 @@ export async function saveInstanceConfig(field: InstanceField, value: string): P
 }
 
 /** Считывает актуальные настройки независимо от процесса, который их сохранил. */
-export async function readTelegramPublishingConfig() {
+async function readInstanceValues<T extends InstanceField>(fields: readonly T[]): Promise<Record<T, string>> {
   const rows = await prisma.setting.findMany({
-    where: { key: { in: TELEGRAM_PUBLISH_FIELDS.map(field => PREFIX + field) } },
+    where: { key: { in: fields.map(field => PREFIX + field) } },
     select: { key: true, value: true },
   });
   const saved = new Map(rows.map(row => [row.key, row.value]));
-  const read = (field: typeof TELEGRAM_PUBLISH_FIELDS[number]) => {
+  return Object.fromEntries(fields.map(field => {
     const value = saved.get(PREFIX + field);
-    return (value === undefined ? process.env[field] ?? '' : decryptInstanceValue(value, masterSecret())).trim();
-  };
+    return [field, (value === undefined ? process.env[field] ?? '' : decryptInstanceValue(value, masterSecret())).trim()];
+  })) as Record<T, string>;
+}
+
+export async function readMaxLoginConfig() {
+  const { MAX_BOT_TOKEN, MAX_BOT_USERNAME } = await readInstanceValues(['MAX_BOT_TOKEN', 'MAX_BOT_USERNAME']);
+  const username = MAX_BOT_USERNAME.replace(/^@/, '');
   return {
-    enabled: read('TELEGRAM_PUBLISH_ENABLED') === 'true',
-    token: read('TELEGRAM_BOT_TOKEN'),
-    chatId: read('TELEGRAM_PUBLISH_CHAT_ID'),
-    themes: parseTelegramThemes(read('TELEGRAM_PUBLISH_THEMES')),
+    token: MAX_BOT_TOKEN,
+    username: /^[A-Za-z0-9_][A-Za-z0-9_-]{1,63}$/.test(username) ? username : '',
+  };
+}
+
+export async function readTelegramPublishingConfig() {
+  const fields = await readInstanceValues(TELEGRAM_PUBLISH_FIELDS);
+  return {
+    enabled: fields.TELEGRAM_PUBLISH_ENABLED === 'true',
+    token: fields.TELEGRAM_BOT_TOKEN,
+    chatId: fields.TELEGRAM_PUBLISH_CHAT_ID,
+    themes: parseTelegramThemes(fields.TELEGRAM_PUBLISH_THEMES),
   };
 }
 

@@ -255,9 +255,18 @@ export default function InstancePage() {
           </div>;
         })}
       </div>
-      {group.title === 'MAX' && <MaxPublicationSettings integrationBusy={busy.startsWith('MAX_')}
-        maxConfigured={Boolean(snapshot.MAX_BOT_TOKEN?.configured && snapshot.MAX_WEBHOOK_SECRET?.configured)}
-        credentialsRevision={maxCredentialsRevision} onBusyChange={setMaxPublicationBusy} />}
+      {group.title === 'MAX' && <>
+        <div className="mt-6 border-t border-zinc-700 pt-5">
+          <h3 className="font-black">Вход через MAX</h3>
+          <p className="mt-1 text-xs text-zinc-400">В кабинете MAX для партнёров откройте настройки этого бота и укажите публичный HTTPS-адрес Smart Leads в настройках мини-приложения. Сохраните изменения и откройте мини-приложение в MAX, чтобы проверить вход.</p>
+          {snapshot.MAX_BOT_TOKEN?.configured && instanceDraftValue('MAX_BOT_USERNAME', snapshot.MAX_BOT_USERNAME?.value ?? '') && (
+            <a href="/api/auth/max-link" target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex rounded-lg border border-zinc-500 px-4 py-3 text-sm font-bold">Открыть мини-приложение в MAX</a>
+          )}
+        </div>
+        <MaxPublicationSettings integrationBusy={busy.startsWith('MAX_')}
+          maxConfigured={Boolean(snapshot.MAX_BOT_TOKEN?.configured && snapshot.MAX_WEBHOOK_SECRET?.configured)}
+          credentialsRevision={maxCredentialsRevision} onBusyChange={setMaxPublicationBusy} />
+      </>}
       {group.title === 'Telegram · Публикация лидов' && <div className="mt-6 space-y-3">
         <div className="flex flex-wrap gap-2">
           <div className="max-w-xs">

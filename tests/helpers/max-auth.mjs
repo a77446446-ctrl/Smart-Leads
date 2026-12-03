@@ -12,7 +12,8 @@ export function authHandler(prisma) {
       return response;
     } } },
     '@/lib/prisma': { prisma },
-    '@/lib/auth/max-init-data': { buildMaxDisplayName, verifyMaxInitData: data => verifyMaxInitData(data, botToken) },
+    '@/lib/instance-config': { readMaxLoginConfig: async () => ({ token: botToken, username: 'test_bot' }) },
+    '@/lib/auth/max-init-data': { buildMaxDisplayName, verifyMaxInitData },
     '@/lib/auth/session': { createSessionToken: async () => 'test-session', sessionCookie: { name: 'test', options: {}, maxAge: 60 } },
     '@/lib/auth/current-user': { serializeCurrentUser: user => ({ id: user.id, balance: user.balance }) },
     '@/lib/auth/admin-config': { isConfiguredAdminMaxId: () => false },

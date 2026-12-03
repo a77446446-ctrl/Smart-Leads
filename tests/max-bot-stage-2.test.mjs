@@ -50,7 +50,8 @@ test('администратор может включить webhook и обна
   assert.match(bot, /'message_created'/);
   assert.match(bot, /MAX_WEBHOOK_SECRET/);
   assert.match(webhookSetup, /"message_created"/);
-  assert.match(integrations, /group\.title === 'MAX' && <MaxPublicationSettings/);
+  assert.match(integrations, /group\.title === 'MAX'[\s\S]*?<MaxPublicationSettings/);
+  assert.match(integrations, /href="\/api\/auth\/max-link"/);
   assert.match(categories, /\/admin\/instance[^'\n]*#max-publication/);
   assert.doesNotMatch(categories, /Начать обнаружение|\/api\/admin\/bot\/chats/);
   assert.match(publication, /Начать обнаружение/);
@@ -127,20 +128,24 @@ test('при групповом сохранении категории с ра�
   assert.deepEqual(writes, [first.id]);
 });
 
-test('проверка связи с MAX доступна администратору и диагностирует TLS и DNS без передачи токена', async t => {
+test('проверка связи с MAX различает сбой сети, отклонение токена и никнейм бота', async t => {
   let allowed = false;
+  let config = { token: '', username: '' };
   const { GET } = loadTs('src/app/api/admin/integrations/max-connection/route.ts', {
     'next/server': { NextResponse: Response },
     '@/lib/auth/admin-guard': { adminGuard: async () => allowed ? null : new Response(null, { status: 403 }) },
+    '@/lib/instance-config': { readMaxLoginConfig: async () => config },
   });
   const errors = ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT'];
+  let bot = null;
   const fetchMock = t.mock.method(globalThis, 'fetch', async (url, init) => {
-    assert.equal(url, 'https://platform-api2.max.ru/subscriptions');
-    assert.equal(init.headers, undefined);
+    assert.equal(url, config.token ? 'https://platform-api2.max.ru/me' : 'https://platform-api2.max.ru/subscriptions');
+    assert.deepEqual(init.headers, config.token ? { Authorization: config.token } : undefined);
     assert.equal(init.body, undefined);
-    assert.equal(init.redirect, 'manual');
+    assert.equal(init.redirect, 'error');
     const code = errors.shift();
     if (code) throw new TypeError('fetch failed', { cause: { code } });
+    if (bot) return Response.json(bot);
     return new Response('Ответ сервиса', { status: 401 });
   });
 
@@ -150,7 +155,15 @@ test('проверка связи с MAX доступна администрат
   for (const kind of ['certificate', 'dns', 'timeout']) {
     assert.deepEqual(await (await GET()).json(), { kind });
   }
-  assert.deepEqual(await (await GET()).json(), { kind: 'response', status: 401 });
+  assert.deepEqual(await (await GET()).json(), { kind: 'response', status: 401, usedToken: false });
+  config = { token: 'test-token', username: 'EXAMPLE_BOT' };
+  assert.deepEqual(await (await GET()).json(), { kind: 'response', status: 401, usedToken: true });
+  bot = { is_bot: true, username: 'example_bot', user_id: 123 };
+  assert.deepEqual(await (await GET()).json(), { kind: 'bot', username: 'example_bot', matches: true });
+  config = { ...config, username: 'other_bot' };
+  assert.deepEqual(await (await GET()).json(), { kind: 'bot', username: 'example_bot', matches: false });
+  bot = { is_bot: false };
+  assert.deepEqual(await (await GET()).json(), { kind: 'invalid' });
 });
 
 test('webhook MAX настраивается официальной подпиской и принимает события каналов', async () => {

@@ -10,12 +10,17 @@ type Channel = { chatId: string; title: string | null; kind: string; active: boo
 type Action = 'webhook' | 'discover' | 'refresh' | 'check' | 'save';
 type Feedback = { ok: boolean; message: string };
 type NetworkIssue = 'certificate' | 'tls' | 'dns' | 'timeout' | 'network';
+type ConnectionResult = { kind: 'response'; status: number; usedToken: boolean }
+  | { kind: 'bot'; username: string; matches: boolean }
+  | { kind: 'configuration' }
+  | { kind: 'invalid' }
+  | { kind: NetworkIssue };
 const channelUrl = '/api/admin/bot/chats';
 const selectClass = 'mt-auto w-full rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white disabled:opacity-40';
 const buttonClass = 'min-h-12 w-full rounded-lg border border-zinc-500 px-4 py-3 text-sm font-bold disabled:opacity-40';
 const hintClass = 'mt-1 text-xs text-zinc-400';
 const networkIssues: Record<NetworkIssue, string> = {
-  certificate: 'Node.js не доверяет цепочке сертификатов MAX. В Coolify укажите NODE_EXTRA_CA_CERTS=/app/certs/russian-trusted-ca-bundle.pem и перезапустите приложение.',
+  certificate: 'Node.js не доверяет цепочке сертификатов MAX. В Coolify пересоберите приложение из актуального Dockerfile. Для собственной сборки проверьте, что NODE_EXTRA_CA_CERTS указывает на доступный PEM-файл с доверенными сертификатами MAX.',
   tls: 'Контейнер не смог установить защищённое соединение с MAX. Проверьте сертификаты и TLS на сервере.',
   dns: 'Контейнер не смог разрешить имя platform-api2.max.ru. Проверьте DNS контейнера.',
   timeout: 'MAX не ответил вовремя. Проверьте исходящее HTTPS-соединение контейнера с platform-api2.max.ru на порту 443.',
@@ -171,13 +176,25 @@ export function MaxPublicationSettings({ integrationBusy, maxConfigured, credent
     void run('check', setDiagnosticFeedback, async signal => {
       const response = await fetch('/api/admin/integrations/max-connection', { cache: 'no-store', signal });
       if (!response.ok) throw new Error('Не удалось проверить связь с MAX. Повторите проверку.');
-      const result = await response.json() as { kind: 'response'; status: number } | { kind: NetworkIssue };
+      const result = await response.json() as ConnectionResult;
       if (signal.aborted) return;
       if (result.kind === 'response') {
-        const ok = result.status === 401;
-        setDiagnosticFeedback({ ok, message: ok
-          ? 'HTTPS-соединение с MAX установлено. HTTP 401 ожидаем при проверке без токена. Теперь повторите подключение webhook.'
-          : `Сервер получил HTTP ${result.status} при проверке связи с MAX без токена. Повторите подключение webhook, чтобы увидеть результат запроса с токеном.` });
+        const message = !result.usedToken && result.status === 401
+          ? 'HTTPS-соединение с MAX установлено. Сохраните токен бота и повторите проверку.'
+          : result.usedToken && (result.status === 401 || result.status === 403)
+            ? 'MAX отклонил токен бота или ограничил к нему доступ. Скопируйте токен из настроек нужного бота в MAX для партнёров.'
+            : `MAX API ответил с кодом HTTP ${result.status}. Повторите проверку позже.`;
+        setDiagnosticFeedback({ ok: !result.usedToken && result.status === 401, message });
+      } else if (result.kind === 'bot') {
+        const name = result.username ? '@' + result.username : '';
+        setDiagnosticFeedback({ ok: result.matches, message: result.matches
+          ? `MAX подтвердил бота ${name}. Теперь можно подключить webhook. Для входа откройте Mini App этого бота.`
+          : name ? `Токен принадлежит боту ${name}. В настройках входа укажите этот никнейм или сохраните токен нужного бота.`
+            : 'MAX принял токен, но не вернул никнейм. Проверьте публичное имя бота в MAX для партнёров.' });
+      } else if (result.kind === 'configuration' || result.kind === 'invalid') {
+        setDiagnosticFeedback({ ok: false, message: result.kind === 'configuration'
+          ? 'Серверу не удалось прочитать сохранённые настройки MAX.'
+          : 'MAX API вернул ответ без данных бота. Повторите проверку.' });
       } else {
         setDiagnosticFeedback({ ok: false, message: networkIssues[result.kind] });
       }
