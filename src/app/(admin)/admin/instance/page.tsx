@@ -193,14 +193,16 @@ export default function InstancePage() {
     }
   }
 
-  return <main className="mx-auto max-w-4xl pb-16">
-    <h1 className="text-3xl font-black">Интеграции и реквизиты</h1>
-    <p className="mt-3 text-sm leading-relaxed text-zinc-400">Настройки этого экземпляра. Секреты хранятся зашифрованными и после сохранения больше не отображаются. Пустое поле секрета оставляет прежнее значение.</p>
+  return <div className="admin-page max-w-5xl">
+    <header className="border-b border-zinc-700 pb-4">
+      <h1 className="text-xl font-black sm:text-2xl">Интеграции и реквизиты</h1>
+      <p className="mt-1 max-w-3xl text-sm text-zinc-400">Секреты хранятся зашифрованными. Пустое поле секрета оставляет прежнее значение.</p>
+    </header>
     {error && <p role="alert" className="mt-5 rounded-lg border border-red-500 bg-red-950 p-4 text-red-100">{error}</p>}
-    {groups.map(group => <section key={group.title} className="mt-8 rounded-xl border border-zinc-700 bg-zinc-900 p-5 sm:p-7">
+    {groups.map(group => <section key={group.title} className="rounded-xl border border-zinc-700 bg-zinc-900 p-3 sm:p-4">
       <h2 className="text-xl font-black">{group.title}</h2>
       <p className="mt-2 text-sm text-zinc-400">{group.description}</p>
-      <div className="mt-5 space-y-6">
+      <div className="mt-4 space-y-4">
         {group.fields.map(field => {
           const inactive = isSelfEmployed && field.inactiveForSelfEmployed;
           const label = isSelfEmployed && field.key === 'LEGAL_OPERATOR_NAME' ? 'ФИО' : field.label;
@@ -220,7 +222,7 @@ export default function InstancePage() {
             setDraft(previous => ({ ...previous, [field.key]: next }));
             setFieldFeedback(previous => previous?.key === field.key ? null : previous);
           };
-          const controlClass = 'min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white';
+          const controlClass = 'min-h-11 w-full min-w-0 rounded-lg border border-zinc-600 sm:w-auto sm:flex-1 bg-zinc-950 px-3 py-2 text-white';
           const control = field.key === 'LEGAL_OPERATOR_TYPE' ? (
             <select id={field.key} aria-describedby={description} value={value || 'SOLE_PROPRIETOR'} onChange={event => change(event.target.value)} className={controlClass}>
               <option value="SOLE_PROPRIETOR">ИП</option><option value="COMPANY">Организация</option><option value="SELF_EMPLOYED">Самозанятый без ИП</option>
@@ -232,13 +234,13 @@ export default function InstancePage() {
               placeholder={inactive ? '' : field.secret && snapshot[field.key]?.configured ? 'Сохранено — введите новое значение только для замены' : field.placeholder ?? 'Введите значение'}
               className={`${controlClass} placeholder:text-zinc-400 disabled:opacity-40`} />
           );
-          return <div key={field.key} className="border-t border-zinc-700 pt-5">
+          return <div key={field.key} className="border-t border-zinc-700 pt-4">
             <label htmlFor={field.key} className="block text-sm font-bold">{label}</label>
             <p id={hintId} className="mt-1 text-xs text-zinc-400">{inactive ? 'Поле доступно для ИП и организаций.' : field.hint}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {control}
-              <button type="button" disabled={inactive || fieldBusy || !hasFieldChanges(field, snapshot[field.key], value)} onClick={() => save(field.key)} className="rounded-lg bg-accent px-5 py-3 font-bold text-black disabled:opacity-40">{saving && !clearing ? 'Сохраняем…' : 'Сохранить'}</button>
-              {field.secret && snapshot[field.key]?.configured && <button type="button" disabled={fieldBusy} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 px-3 py-3 text-sm">{saving && clearing ? 'Удаляем…' : 'Удалить'}</button>}
+              <button type="button" disabled={inactive || fieldBusy || !hasFieldChanges(field, snapshot[field.key], value)} onClick={() => save(field.key)} className="rounded-lg bg-accent min-h-11 px-4 py-2 text-sm font-bold text-black disabled:opacity-40">{saving && !clearing ? 'Сохраняем…' : 'Сохранить'}</button>
+              {field.secret && snapshot[field.key]?.configured && <button type="button" disabled={fieldBusy} onClick={() => save(field.key, true)} className="rounded-lg border border-zinc-600 min-h-11 px-3 py-2 text-sm">{saving && clearing ? 'Удаляем…' : 'Удалить'}</button>}
             </div>
             {fieldMessage && <p id={`${field.key}-message`} className="mt-2 text-xs text-zinc-400">{fieldMessage}</p>}
             {(field.secret || saving || feedback) && <p role={feedback && !feedback.ok ? 'alert' : 'status'}
@@ -250,7 +252,7 @@ export default function InstancePage() {
         })}
       </div>
       {group.title === 'MAX' && <>
-        <div className="mt-6 space-y-3 border-t border-zinc-700 pt-5">
+        <div className="mt-4 space-y-3 border-t border-zinc-700 pt-4">
           <h3 className="font-black">Вход через MAX (обязательная настройка перед первым входом)</h3>
           <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-zinc-400">
             <li>В кабинете MAX для партнёров откройте «Чат-боты → Настройки» бота, чей токен и никнейм сохранены выше.</li>
@@ -262,7 +264,7 @@ export default function InstancePage() {
             <label htmlFor="max-mini-app-url" className="text-xs font-bold">Адрес для поля «Введите ссылку»</label>
             <div className="mt-1 flex flex-wrap gap-2">
               <input id="max-mini-app-url" readOnly value={maxMiniAppUrl} onFocus={event => event.currentTarget.select()}
-                className="min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-2 text-sm text-white" />
+                className="min-h-11 w-full min-w-0 rounded-lg border border-zinc-600 sm:w-auto sm:flex-1 bg-zinc-950 px-3 py-2 text-sm text-white" />
               <button type="button" onClick={copyMaxMiniAppUrl} className="rounded-lg border border-zinc-500 px-3 py-2 text-xs font-bold">Скопировать адрес</button>
             </div>
             {maxCopyFeedback && <p role="status" className="mt-1 text-xs text-zinc-400">{maxCopyFeedback}</p>}
@@ -276,15 +278,15 @@ export default function InstancePage() {
           maxConfigured={Boolean(snapshot.MAX_BOT_TOKEN?.configured && snapshot.MAX_WEBHOOK_SECRET?.configured)}
           credentialsRevision={maxCredentialsRevision} onBusyChange={setMaxPublicationBusy} />
       </>}
-      {group.title === 'Telegram · Публикация лидов' && <div className="mt-6 space-y-4 border-t border-zinc-700 pt-5">
+      {group.title === 'Telegram · Публикация лидов' && <div className="mt-4 space-y-3 border-t border-zinc-700 pt-4">
         <MessengerPublicationRouting messenger="telegram" key={snapshot.TELEGRAM_PUBLISH_CHAT_ID?.value ?? ''}
           credentialsReady={Boolean(snapshot.TELEGRAM_BOT_TOKEN?.configured && snapshot.TELEGRAM_PUBLISH_CHAT_ID?.configured)} disabled={Boolean(busy)} />
-        <div className="flex flex-wrap gap-2">
-          <div className="max-w-xs">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="min-w-0">
             <button type="button" aria-describedby="telegram-test-hint" disabled={Boolean(busy) || !snapshot.TELEGRAM_BOT_TOKEN?.configured || !snapshot.TELEGRAM_PUBLISH_CHAT_ID?.configured} onClick={testTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">{busy === 'telegram-test' ? 'Отправляем…' : 'Отправить пробное сообщение'}</button>
             <p id="telegram-test-hint" className="mt-2 text-xs text-zinc-400">После сохранения токена и ID чата отправьте пробное сообщение и проверьте, где оно появилось.</p>
           </div>
-          <div className="max-w-xs">
+          <div className="min-w-0">
             <button type="button" aria-describedby="telegram-check-hint" disabled={Boolean(busy)} onClick={checkTelegramDelivery} className="rounded-lg border border-zinc-500 px-5 py-3 text-sm font-bold disabled:opacity-40">{busy === 'telegram-check' ? 'Проверяем…' : 'Проверить состояние'}</button>
             <p id="telegram-check-hint" className="mt-2 text-xs text-zinc-400">Показывает доступ бота к чату, состояние автопубликации и результат последней отправки лида.</p>
           </div>
@@ -299,5 +301,5 @@ export default function InstancePage() {
         </div>
       </div>}
     </section>)}
-  </main>;
+  </div>;
 }

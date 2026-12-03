@@ -54,7 +54,7 @@ export default function AdminLayout({
               onNavigate={() => setIsMobileMenuOpen(false)}
               aria-current={isActive ? 'page' : undefined}
               className={cn(
-                'flex min-h-11 shrink-0 items-center gap-3 rounded-xl border border-transparent px-3 py-2 text-xs font-bold uppercase transition-all lg:min-h-12 lg:px-4 lg:text-sm',
+                'flex min-h-11 shrink-0 items-center gap-3 rounded-xl border border-transparent px-3 py-2 text-xs font-bold uppercase transition-all lg:text-sm',
                 isActive
                   ? 'border-accent bg-accent text-black shadow-accent-glow'
                   : 'text-zinc-400 hover:border-zinc-700 hover:bg-zinc-800 hover:text-white',
@@ -87,27 +87,27 @@ export default function AdminLayout({
 
   return (
     <div className="flex min-h-screen min-w-0 bg-zinc-950 text-white">
-      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col gap-4 self-start rounded-br-2xl rounded-tr-2xl border-r border-zinc-800 bg-zinc-900 p-6 lg:flex">
+      <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col gap-4 self-start rounded-br-2xl rounded-tr-2xl border-r border-zinc-800 bg-zinc-900 p-4 lg:flex">
         {adminBrand}
 
         {navigation}
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-40 flex min-h-16 items-center justify-between border-b border-zinc-800 bg-zinc-950/95 px-4 backdrop-blur lg:hidden">
+        <header className="sticky top-0 z-40 flex min-h-16 items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950/95 px-3 backdrop-blur lg:hidden">
           {adminBrand}
           <button
             type="button"
             onClick={() => setIsMobileMenuOpen(true)}
             aria-label="Открыть меню администратора"
             aria-expanded={isMobileMenuOpen}
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 text-white"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 text-white"
           >
             <Menu size={22} />
           </button>
         </header>
 
-        <main className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-10">
+        <main className="min-w-0 flex-1 px-3 pb-8 pt-4 sm:px-5 sm:pt-5 lg:px-7 lg:pt-6">
           {children}
         </main>
       </div>
@@ -127,7 +127,7 @@ export default function AdminLayout({
                 type="button"
                 onClick={() => setIsMobileMenuOpen(false)}
                 aria-label="Закрыть меню администратора"
-                className="flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950 text-white"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950 text-white"
               >
                 <X size={22} />
               </button>

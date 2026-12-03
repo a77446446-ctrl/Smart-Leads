@@ -66,7 +66,7 @@ export function DashboardChart({ selectedDay }: { selectedDay: string }) {
 
   return (
     <div className="flex flex-col h-full w-full">
-      <div className="flex items-center gap-2 mb-4 border-b border-zinc-800 pb-4">
+      <div className="mb-3 flex flex-wrap items-center gap-1 border-b border-zinc-800 pb-2">
         <button 
           onClick={() => setActiveTab('overview')}
           className={`px-3 py-1.5 text-xs font-bold uppercase tracking-widest rounded-md transition-colors ${activeTab === 'overview' ? 'bg-accent text-black' : 'bg-zinc-900 text-zinc-500 hover:text-zinc-300'}`}
@@ -87,7 +87,7 @@ export function DashboardChart({ selectedDay }: { selectedDay: string }) {
         </button>
       </div>
 
-      <div className="flex-1 w-full min-h-[300px]">
+      <div className="h-60 w-full min-w-0 sm:h-72">
         {activeTab === 'overview' && (
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={data.overview} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>

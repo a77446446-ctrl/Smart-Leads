@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { APPLICATION_THEMES, type ApplicationThemeId } from '@/lib/application-theme';
 import {
   maxPublicationOf, readAdminCategories, sameMaxPublication, saveMaxPublication,
   type AdminCategoryWithPublication, type MaxPublication,
@@ -16,8 +18,8 @@ type ConnectionResult = { kind: 'response'; status: number; usedToken: boolean }
   | { kind: 'invalid' }
   | { kind: NetworkIssue };
 const channelUrl = '/api/admin/bot/chats';
-const selectClass = 'mt-auto w-full rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-3 text-white disabled:opacity-40';
-const buttonClass = 'min-h-12 w-full rounded-lg border border-zinc-500 px-4 py-3 text-sm font-bold disabled:opacity-40';
+const selectClass = 'mt-auto min-h-11 w-full min-w-0 rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-2 text-white disabled:opacity-40';
+const buttonClass = 'min-h-11 w-full rounded-lg border border-zinc-500 px-3 py-2 text-sm font-bold disabled:opacity-40';
 const hintClass = 'mt-1 text-xs text-zinc-400';
 const networkIssues: Record<NetworkIssue, string> = {
   certificate: 'Node.js не доверяет цепочке сертификатов MAX. В Coolify пересоберите приложение из актуального Dockerfile. Для собственной сборки проверьте, что NODE_EXTRA_CA_CERTS указывает на доступный PEM-файл с доверенными сертификатами MAX.',
@@ -45,10 +47,12 @@ export function MaxPublicationSettings({ integrationBusy, maxConfigured, credent
   onBusyChange: (busy: boolean) => void;
 }) {
   const [categories, setCategories] = useState<AdminCategoryWithPublication[]>([]);
+  const [theme, setTheme] = useState<ApplicationThemeId | null>(null);
   const [categoriesLoading, setCategoriesLoading] = useState(true);
   const [categoryError, setCategoryError] = useState('');
   const [channels, setChannels] = useState<Channel[] | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [scope, setScope] = useState<'all' | 'selected'>('selected');
   const [drafts, setDrafts] = useState<Record<string, MaxPublication>>({});
   const [busy, setBusy] = useState<Action | null>(null);
   const [webhookFeedback, setWebhookFeedback] = useState<Feedback | null>(null);
@@ -63,8 +67,19 @@ export function MaxPublicationSettings({ integrationBusy, maxConfigured, credent
     activeRequest.current = controller;
     const { signal } = controller;
     const requestedCategory = new URLSearchParams(window.location.search).get('category');
-    void readAdminCategories(signal).then(items => {
+    void Promise.all([
+      fetch('/api/admin/application-theme', { cache: 'no-store', signal }).then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data?.error || 'Не удалось загрузить активную тему.');
+        return data.theme as ApplicationThemeId | null;
+      }),
+      readAdminCategories<AdminCategoryWithPublication & { theme: ApplicationThemeId | null }>(signal),
+    ]).then(([activeTheme, items]) => {
       if (signal.aborted) return;
+      if (items.some(item => item.theme !== activeTheme)) {
+        throw new Error('Тема изменилась во время загрузки. Откройте раздел «Интеграции» заново.');
+      }
+      setTheme(activeTheme);
       setCategories(items);
       if (requestedCategory && items.some(item => item.id === requestedCategory)) setSelectedIds([requestedCategory]);
     }).catch(error => {
@@ -85,14 +100,14 @@ export function MaxPublicationSettings({ integrationBusy, maxConfigured, credent
     setDiagnosticFeedback(null);
   }, [credentialsRevision]);
 
-  const selected = categories.filter(category => selectedIds.includes(category.id)).map(category => ({
+  const selected = categories.filter(category => scope === 'all' || selectedIds.includes(category.id)).map(category => ({
     category, draft: drafts[category.id] ?? maxPublicationOf(category),
   }));
   const changed = selected.filter(({ category, draft }) => !sameMaxPublication(draft, maxPublicationOf(category)));
   const missingChannel = changed.some(({ draft }) => draft.showcaseEnabled && !draft.showcaseChatId);
   const anyEnabled = selected.some(({ draft }) => draft.showcaseEnabled);
   const allEnabled = Boolean(selected.length) && selected.every(({ draft }) => draft.showcaseEnabled);
-  const allSelected = Boolean(categories.length) && selected.length === categories.length;
+  const themeName = APPLICATION_THEMES.find(item => item.id === theme)?.name;
   const firstDraft = selected[0]?.draft;
   const channelValue = selected.every(({ draft }) => draft.showcaseChatId === firstDraft?.showcaseChatId)
     ? firstDraft?.showcaseChatId ?? '' : 'mixed';
@@ -238,7 +253,7 @@ export function MaxPublicationSettings({ integrationBusy, maxConfigured, credent
     });
   }
 
-  return <div id="max-publication" className="mt-6 scroll-mt-24 space-y-4 border-t border-zinc-700 pt-5">
+  return <div id="max-publication" className="mt-5 scroll-mt-24 space-y-3 border-t border-zinc-700 pt-4">
     <h3 className="text-base font-black">Публикация в MAX</h3>
     <div className="space-y-2">
       <p id="max-check-hint" className={hintClass}>Начните с проверки связи. Она покажет, отвечает ли MAX API и относится ли сохранённый токен к указанному боту.</p>
@@ -247,7 +262,7 @@ export function MaxPublicationSettings({ integrationBusy, maxConfigured, credent
       </button>
       <PublicationFeedback feedback={diagnosticFeedback} />
     </div>
-    <div className="grid gap-4 sm:grid-cols-3">
+    <div className="grid gap-3 md:grid-cols-3">
       <div>
         <button type="button" aria-describedby="max-webhook-hint" className={buttonClass} disabled={disabled || !maxConfigured} onClick={() => connectWebhook(false)}>
           {busy === 'webhook' ? 'Подключаем…' : 'Подключить webhook MAX'}
@@ -278,31 +293,40 @@ export function MaxPublicationSettings({ integrationBusy, maxConfigured, credent
       {channels.length ? `Подключённых MAX-каналов: ${channels.length}` : 'Подключённых MAX-каналов пока нет.'}
     </p>}
     {categoryError && <p role="alert" className="text-sm text-red-300">{categoryError}</p>}
-    <fieldset aria-describedby="max-category-hint" disabled={disabled || categoriesLoading || !categories.length}>
-      <legend className="text-sm font-bold">Категории</legend>
-      <p id="max-category-hint" className={hintClass}>Выберите одну, несколько или все категории текущей темы. Изменённые поля применятся к выбранным категориям.</p>
+    {!categoriesLoading && !categoryError && <p className="text-sm">
+      Активная тема приложения <strong>{themeName ?? 'не выбрана'}</strong>
+    </p>}
+    <fieldset aria-describedby="max-category-hint" disabled={disabled || categoriesLoading || !categories.length} className="min-w-0">
+      <legend className="sr-only">Рубрики для MAX</legend>
+      <p id="max-category-hint" className={hintClass}>Тема берётся из раздела <Link href="/admin/categories" className="underline">«Категории»</Link>. Выбор рубрик, канала и типа витрины для MAX сохраняется отдельно от Telegram.</p>
       {categories.length ? <>
-        <label className="mt-3 flex items-center gap-2 text-sm font-bold">
-          <input type="checkbox" checked={allSelected}
-            ref={input => { if (input) input.indeterminate = !allSelected && selected.length > 0; }}
-            onChange={event => setSelectedIds(event.target.checked ? categories.map(item => item.id) : [])} />
-          Выбрать все <span className="font-normal text-zinc-400">({selected.length} из {categories.length})</span>
+        <label className="mt-3 block space-y-1 text-sm font-bold">
+          <span>Что публиковать</span>
+          <select value={scope} aria-describedby="max-scope-hint" className={selectClass}
+            onChange={event => { setScope(event.target.value === 'all' ? 'all' : 'selected'); setSaveFeedback(null); }}>
+            <option value="all">Все рубрики</option>
+            <option value="selected">Только выбранные рубрики</option>
+          </select>
         </label>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <p id="max-scope-hint" className={hintClass}>{scope === 'all'
+          ? `Настройка применится ко всем текущим рубрикам (${categories.length}). Для новых рубрик задайте публикацию после их добавления.`
+          : 'Отметьте рубрики, для которых хотите изменить настройки. Уже сохранённые настройки остальных рубрик действуют.'}</p>
+        {scope === 'selected' && <div className="mt-3 grid gap-2 sm:grid-cols-2">
           {categories.map(item => <label key={item.id} className="flex items-baseline gap-2 text-sm">
             <input type="checkbox" checked={selectedIds.includes(item.id)}
               onChange={event => {
                 const checked = event.target.checked;
                 setSelectedIds(previous => checked ? [...previous, item.id] : previous.filter(id => id !== item.id));
+                setSaveFeedback(null);
               }} />
             <span>{item.name}{(drafts[item.id] || item.showcaseEnabled) && <span className="text-xs text-zinc-400">
               {drafts[item.id] ? ' · есть изменения' : ' · публикация включена'}
             </span>}</span>
           </label>)}
-        </div>
+        </div>}
       </> : !categoryError && <p className="mt-2 text-sm text-zinc-400">{categoriesLoading ? 'Загрузка категорий…' : 'Нет доступных категорий'}</p>}
     </fieldset>
-    <fieldset disabled={disabled || !selected.length} hidden={!selected.length} className="space-y-4">
+    <fieldset disabled={disabled || !selected.length} hidden={!selected.length} className="min-w-0 space-y-3">
       <legend className="sr-only">Настройки выбранных категорий</legend>
       <label className="flex items-center gap-2 text-sm font-bold">
         <input type="checkbox" aria-describedby="max-enabled-hint" checked={allEnabled}

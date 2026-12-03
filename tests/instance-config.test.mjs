@@ -124,13 +124,15 @@ test('заполнитель никнейма MAX остаётся подска�
 });
 
 test('поля интеграций связаны с видимыми подсказками, пример никнейма выводится только как placeholder', () => {
+  const applicationThemes = loadTs('src/lib/application-theme.ts', {});
   const { default: InstancePage, groups } = loadTs('src/app/(admin)/admin/instance/page.tsx', {
-    '@/lib/application-theme': loadTs('src/lib/application-theme.ts', {}),
+    '@/lib/application-theme': applicationThemes,
     '@/components/MaxPublicationSettings': loadTs('src/components/MaxPublicationSettings.tsx', {
       '@/lib/admin-category-publication': loadTs('src/lib/admin-category-publication.ts', {}),
+      '@/lib/application-theme': applicationThemes,
     }),
     '@/components/MessengerPublicationRouting': loadTs('src/components/MessengerPublicationRouting.tsx', {
-      '@/lib/application-theme': loadTs('src/lib/application-theme.ts', {}),
+      '@/lib/application-theme': applicationThemes,
     }),
   }, 'exports.groups = groups;');
   const html = renderToStaticMarkup(React.createElement(InstancePage));

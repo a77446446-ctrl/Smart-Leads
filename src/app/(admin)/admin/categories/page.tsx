@@ -247,8 +247,8 @@ export default function AdminCategoriesPage() {
   if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-accent" /></div>;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-0 pb-20 font-sans sm:px-6">
-      <div className="flex flex-col gap-4 border-b border-zinc-700 py-6 sm:flex-row sm:items-center sm:justify-between">
+    <div className="admin-page">
+      <div className="admin-page-header">
         <div className="flex flex-wrap items-center gap-3 sm:gap-4">
           <div className="bg-accent border border-zinc-700 p-2.5 text-black rounded-lg">
             <TagIcon size={20} />
@@ -262,7 +262,7 @@ export default function AdminCategoriesPage() {
 
       {/* Форма категории выбранной темы. */}
       <div className="flex flex-col rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden shadow-lg">
-        <div className="flex items-center gap-3 p-4 sm:p-6 border-b border-zinc-800 relative overflow-hidden">
+        <div className="flex items-center gap-3 p-3 sm:p-4 border-b border-zinc-800 relative overflow-hidden">
           <div className="absolute top-0 right-0 p-4 opacity-5 pointer-events-none">
              <Zap size={64} className="text-white" />
           </div>
@@ -274,10 +274,10 @@ export default function AdminCategoriesPage() {
           </h3>
         </div>
         
-        <div className="p-4 sm:p-6 space-y-8">
+        <div className="space-y-4 p-3 sm:p-4">
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:p-6">
-           <div className="space-y-3 md:col-span-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+           <div className="space-y-3 lg:col-span-4">
             <label className="text-[9px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Название категории</label>
             <input 
               value={formData.name} 
@@ -287,7 +287,7 @@ export default function AdminCategoriesPage() {
             />
           </div>
 
-          <div className="space-y-3 md:col-span-2">
+          <div className="space-y-3 lg:col-span-2">
             <label className="text-[9px] font-bold text-zinc-500 uppercase tracking-widest ml-1">
               {formData.paymentMode === 'SUBSCRIPTION' ? 'Цена подписки (₽)' : 'Цена за лид (₽)'}
             </label>
@@ -310,7 +310,7 @@ export default function AdminCategoriesPage() {
             </div>
           </div>
 
-          <div className="space-y-3 md:col-span-3">
+          <div className="space-y-3 lg:col-span-3">
             <label className="text-[9px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Тип доступа</label>
             <div className="relative">
               <select 
@@ -328,7 +328,7 @@ export default function AdminCategoriesPage() {
             </div>
           </div>
 
-          <div className="space-y-3 md:col-span-3">
+          <div className="space-y-3 lg:col-span-3">
             <label className="text-[9px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Время жизни (минут)</label>
             <div className="relative">
                <input 
@@ -343,7 +343,7 @@ export default function AdminCategoriesPage() {
             </div>
           </div>
           
-          <div className="space-y-3 md:col-span-12">
+          <div className="space-y-3 lg:col-span-12">
             <label className="text-[9px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Водяной знак для карточки (Опционально)</label>
             <div className="flex flex-col sm:flex-row sm:items-center gap-4">
               <input 
@@ -391,7 +391,7 @@ export default function AdminCategoriesPage() {
         </div>
 
         {/* TAG INPUTS */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:p-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* PLUS KEYWORDS */}
           <div className="space-y-4">
             <label className="text-[9px] font-bold text-green-500 uppercase tracking-widest ml-1 flex items-center gap-2">
@@ -448,9 +448,9 @@ export default function AdminCategoriesPage() {
           active={formData.active ?? true}
         />
 
-        <div className="flex gap-4 justify-end pt-4 border-t border-zinc-700">
+        <div className="flex flex-wrap gap-2 justify-end pt-4 border-t border-zinc-700">
           {editingId && (
-            <button onClick={handleCancel} className="px-8 py-4 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-lg text-[10px] font-bold uppercase tracking-[0.2em] transition-all flex items-center gap-2 text-zinc-400 hover:text-white">
+            <button onClick={handleCancel} className="px-4 py-3 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-lg text-[10px] font-bold uppercase tracking-[0.2em] transition-all flex items-center gap-2 text-zinc-400 hover:text-white">
               <X size={14} /> ОТМЕНИТЬ
             </button>
           )}
@@ -467,21 +467,21 @@ export default function AdminCategoriesPage() {
       </div>
 
       {/* CATEGORIES LIST */}
-      <div className="flex flex-col rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden shadow-lg mt-6">
-        <div className="flex items-center gap-3 p-4 sm:p-6 border-b border-zinc-800">
+      <div className="flex flex-col rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden shadow-lg">
+        <div className="flex items-center gap-3 p-3 sm:p-4 border-b border-zinc-800">
            <div className="w-8 h-8 border border-zinc-700 bg-zinc-950 flex items-center justify-center text-zinc-400">
               <TagIcon size={14} />
            </div>
            <h3 className="font-bold text-[10px] uppercase tracking-[0.2em] text-zinc-400">СПИСОК КАТЕГОРИЙ</h3>
         </div>
-        <div className="p-4 sm:p-6">
-          <div className="grid grid-cols-1 gap-4 sm:p-6">
+        <div className="p-3 sm:p-4">
+          <div className="grid grid-cols-1 gap-3">
             {categories.map((cat) => (
-          <div key={cat.id} className="group relative overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 p-4 shadow-sm transition-all hover:bg-zinc-800/80 sm:p-4 sm:p-6">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:p-6">
-              <div className="space-y-2 max-w-xs">
+          <div key={cat.id} className="group relative overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 p-3 shadow-sm transition-all hover:bg-zinc-800/80">
+            <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+              <div className="min-w-0 space-y-2 lg:w-1/3">
                 <div className="flex items-center gap-3">
-                  <h4 className="text-xl font-bold uppercase tracking-tight text-white">{cat.name}</h4>
+                  <h4 className="text-base font-bold uppercase tracking-tight text-white">{cat.name}</h4>
                   {cat.paymentMode === 'SUBSCRIPTION' && (
                     <div className="bg-yellow-900/30 text-yellow-500 rounded p-1 border border-yellow-800" title="PRO (Только подписка)">
                        <Crown size={14} />
@@ -521,7 +521,7 @@ export default function AdminCategoriesPage() {
                 </div>
               </div>
 
-              <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 sm:p-6 lg:px-8 border-zinc-700 lg:border-l">
+              <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 border-zinc-700 sm:grid-cols-2 lg:border-l lg:pl-4">
                  <div className="space-y-2">
                     <span className="text-[8px] font-bold uppercase tracking-widest text-green-500">ПЛЮС-СЛОВА:</span>
                     <div className="flex flex-wrap gap-1.5">
@@ -551,8 +551,8 @@ export default function AdminCategoriesPage() {
         ))}
 
         {categories.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-32 text-zinc-600 gap-4 sm:p-6">
-             <div className="bg-zinc-900 rounded-xl border border-zinc-700 p-4 sm:p-6"><AlertCircle size={64} className="text-white" /></div>
+          <div className="flex flex-col items-center justify-center py-32 text-zinc-600 gap-3 sm:p-4">
+             <div className="bg-zinc-900 rounded-xl border border-zinc-700 p-3 sm:p-4"><AlertCircle size={28} className="text-white" /></div>
              <p className="text-[10px] font-bold uppercase tracking-[0.4em] opacity-50 text-white">Категории не настроены</p>
           </div>
         )}

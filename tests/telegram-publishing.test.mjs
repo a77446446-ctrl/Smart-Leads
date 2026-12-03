@@ -68,9 +68,9 @@ test('Telegram скрывает закрытый контакт, огранич�
   assert.equal(news.button.text, 'В приложение');
   assert.equal(news.text.match(/Открылась выставка/g)?.length, 1);
   for (const [content, entities] of [[news.text, news.entities], [news.caption, news.captionEntities]]) {
-    assert.match(content.replaceAll('\r\n', '\n'), /^🏷 Категория: Водители\n\n🎨 Открылась выставка\n\nПублика принимает участие\.\n\n📍 Город: Москва$/);
-    const [{ offset, length }] = entities;
-    assert.equal(content.slice(offset, offset + length), '🎨 Открылась выставка');
+    assert.match(content.replaceAll('\r\n', '\n'), /^【Водители】\n\n🎨 Открылась выставка\n\nПублика принимает участие\.\n\n📍 Город: Москва$/);
+    assert.deepEqual(entities.map(({ offset, length, type }) => [type, content.slice(offset, offset + length)]),
+      [['bold', '【Водители】'], ['bold', '🎨 Открылась выставка']]);
   }
   assert.ok(message.caption.length <= 1024);
   assert.match(message.caption, /…\r\n\r\n📍 Город: Москва$/);

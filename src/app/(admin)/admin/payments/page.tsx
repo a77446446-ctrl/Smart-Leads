@@ -100,8 +100,8 @@ export default function PaymentsPage() {
   }, [fetchTransactions]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-0 pb-20 font-sans sm:px-6">
-      <div className="flex flex-col gap-4 border-b border-zinc-700 py-6 sm:flex-row sm:items-center sm:justify-between">
+    <div className="admin-page">
+      <div className="admin-page-header">
         <div className="flex flex-wrap items-center gap-3 sm:gap-4">
           <div className="bg-accent border border-zinc-700 p-2.5 text-black rounded-lg">
             <CreditCard size={20} />
@@ -135,7 +135,7 @@ export default function PaymentsPage() {
         <div className="flex min-h-64 items-center justify-center"><RefreshCw className="animate-spin text-accent" size={32} /></div>
       ) : (
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-          <div className="space-y-3 md:hidden max-h-[600px] overflow-y-auto custom-scrollbar pr-2">
+          <div className="space-y-2 xl:hidden ">
             {transactions.map((transaction) => {
               const presentation = describeTransactionType(transaction.type);
               return (
@@ -144,7 +144,7 @@ export default function PaymentsPage() {
                     <TransactionIcon type={transaction.type} />
                     <div className="min-w-0 flex-1">
                       <div className="font-bold text-white">{presentation.label}</div>
-                      <div className="mt-1 truncate text-[10px] font-bold text-zinc-500">{formatDate(transaction.createdAt)}</div>
+                      <div className="mt-1 break-words text-[11px] font-bold text-zinc-500">{formatDate(transaction.createdAt)}</div>
                     </div>
                     <div className={cn('text-lg font-bold', amountToneClass(presentation.tone))}>
                       {presentation.sign}{transaction.amount} ₽
@@ -152,8 +152,8 @@ export default function PaymentsPage() {
                   </div>
                   <div className="mt-4 flex items-center justify-between border-t border-zinc-800 pt-4">
                     <div className="min-w-0">
-                      <div className="truncate text-xs sm:text-sm font-bold text-white">{transaction.user.name}</div>
-                      <div className="mt-1 truncate text-[10px] font-bold text-zinc-500">{identityLabel(transaction.user)}</div>
+                      <div className="break-words text-xs sm:text-sm font-bold text-white">{transaction.user.name}</div>
+                      <div className="mt-1 break-words text-[11px] font-bold text-zinc-500">{identityLabel(transaction.user)}</div>
                     </div>
                     <span className="rounded border border-green-800 bg-green-900/30 px-2 py-1 text-[9px] font-bold uppercase text-green-400">Успешно</span>
                   </div>
@@ -162,8 +162,8 @@ export default function PaymentsPage() {
             })}
           </div>
 
-          <div className="hidden md:flex flex-col rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden shadow-lg mt-6">
-            <div className="flex items-center gap-3 p-4 sm:p-6 border-b border-zinc-800 shrink-0">
+          <div className="hidden xl:flex flex-col rounded-xl border border-zinc-700 bg-zinc-900 overflow-hidden shadow-lg">
+            <div className="flex items-center gap-3 p-3 sm:p-4 border-b border-zinc-800 shrink-0">
               <div className="w-8 h-8 border border-zinc-700 bg-zinc-950 flex items-center justify-center text-zinc-400">
                 <CreditCard size={14} />
               </div>
@@ -171,17 +171,17 @@ export default function PaymentsPage() {
             </div>
             <div className="overflow-x-auto overflow-y-auto max-h-[400px] p-0 custom-scrollbar relative">
               <table className="w-full min-w-[850px] border-collapse text-left">
-                <thead className="sticky top-0 bg-zinc-900/95 backdrop-blur z-10 shadow-sm"><tr className="border-b border-zinc-800 text-[10px] font-bold uppercase tracking-widest text-zinc-400"><th className="px-8 py-4">Тип</th><th className="px-6 py-4">Сумма</th><th className="px-6 py-4">Пользователь</th><th className="px-6 py-4">Дата и время</th><th className="px-8 py-4 text-right">Статус</th></tr></thead>
+                <thead className="sticky top-0 bg-zinc-900/95 backdrop-blur z-10 shadow-sm"><tr className="border-b border-zinc-800 text-[10px] font-bold uppercase tracking-widest text-zinc-400"><th className="px-4 py-2.5">Тип</th><th className="px-3 py-2.5">Сумма</th><th className="px-3 py-2.5">Пользователь</th><th className="px-3 py-2.5">Дата и время</th><th className="px-4 py-2.5 text-right">Статус</th></tr></thead>
                 <tbody className="text-sm bg-transparent">
                   {transactions.map((transaction) => {
                     const presentation = describeTransactionType(transaction.type);
                     return (
                       <tr key={transaction.id} className="border-b border-zinc-800/50 transition-colors hover:bg-zinc-800/50">
-                        <td className="px-8 py-4"><div className="flex items-center gap-3"><TransactionIcon type={transaction.type} /><div className="font-bold text-white">{presentation.label}</div></div></td>
-                        <td className={cn('px-6 py-4 text-lg font-bold', amountToneClass(presentation.tone))}>{presentation.sign}{transaction.amount} ₽</td>
-                        <td className="px-6 py-4"><div className="font-bold text-white">{transaction.user.name}</div><div className="text-[10px] font-bold text-zinc-500">{identityLabel(transaction.user)}</div></td>
-                        <td className="px-6 py-4 font-bold text-zinc-400">{formatDate(transaction.createdAt)}</td>
-                        <td className="px-8 py-4 text-right"><span className="rounded border border-green-800 bg-green-900/30 px-2 py-1 text-[10px] font-bold uppercase text-green-400">Успешно</span></td>
+                        <td className="px-4 py-2.5"><div className="flex items-center gap-3"><TransactionIcon type={transaction.type} /><div className="font-bold text-white">{presentation.label}</div></div></td>
+                        <td className={cn('px-3 py-2.5 text-lg font-bold', amountToneClass(presentation.tone))}>{presentation.sign}{transaction.amount} ₽</td>
+                        <td className="px-3 py-2.5"><div className="font-bold text-white">{transaction.user.name}</div><div className="text-[10px] font-bold text-zinc-500">{identityLabel(transaction.user)}</div></td>
+                        <td className="px-3 py-2.5 font-bold text-zinc-400">{formatDate(transaction.createdAt)}</td>
+                        <td className="px-4 py-2.5 text-right"><span className="rounded border border-green-800 bg-green-900/30 px-2 py-1 text-[10px] font-bold uppercase text-green-400">Успешно</span></td>
                       </tr>
                     );
                   })}

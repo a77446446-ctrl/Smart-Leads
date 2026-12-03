@@ -61,13 +61,13 @@ export default function AdminDashboardPage() {
   ];
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-0 pb-20 font-sans sm:px-6">
-      <div className="flex flex-col gap-4 border-b border-zinc-700 py-4 sm:py-6 sm:flex-row sm:items-center sm:justify-between">
+    <div className="admin-page">
+      <div className="admin-page-header">
         <div className="flex flex-wrap items-center gap-3 sm:gap-4">
           <div className="bg-accent border border-zinc-700 p-2 text-black rounded-lg sm:p-2.5">
             <LayoutDashboard className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
-          <h1 className="text-xs sm:text-xs sm:text-sm font-bold tracking-widest text-white uppercase leading-none">ОБЗОР СИСТЕМЫ</h1>
+          <h1 className="text-xs sm:text-sm font-bold tracking-widest text-white uppercase leading-none">ОБЗОР СИСТЕМЫ</h1>
         </div>
         <div className="flex w-full sm:w-auto items-center justify-between bg-zinc-900 border border-zinc-700 rounded-lg shadow-sm overflow-hidden">
           <button type="button" aria-label="Предыдущий день"
@@ -97,17 +97,17 @@ export default function AdminDashboardPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:p-6 xl:grid-cols-4 items-stretch" aria-busy={!current}>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 items-stretch" aria-busy={!current}>
         {stats.map((stat) => (
-          <div key={stat.label} className="flex h-full flex-col rounded-xl border border-zinc-700 bg-zinc-900 p-3 sm:p-6 shadow-sm">
-            <div className="flex items-center gap-2 sm:gap-3 mb-3 sm:mb-6">
+          <div key={stat.label} className="flex h-full flex-col rounded-xl border border-zinc-700 bg-zinc-900 p-3 sm:p-4 shadow-sm">
+            <div className="flex items-center gap-2 sm:gap-3 mb-3">
               <div 
                 className="w-6 h-6 sm:w-8 sm:h-8 border border-zinc-700 bg-zinc-950 flex items-center justify-center shrink-0"
                 style={{ color: stat.color }}
               >
                 <stat.icon className="w-3 h-3 sm:w-4 sm:h-4" />
               </div>
-              <h3 className="font-bold text-[8px] sm:text-[10px] uppercase tracking-[0.1em] sm:tracking-[0.2em] text-zinc-400 break-words">{stat.label}</h3>
+              <h3 className="font-bold text-[10px] uppercase tracking-wide text-zinc-400 break-words">{stat.label}</h3>
             </div>
             <div className="mt-auto">
               <div className="text-xl sm:text-3xl font-normal tracking-tight text-white">{stat.value ?? '—'}</div>
@@ -116,12 +116,12 @@ export default function AdminDashboardPage() {
           </div>
         ))}
       </div>
-      {current && !data && <p role="status" className="text-sm text-red-300 sm:px-6">Не удалось загрузить показатели обзора.</p>}
+      {current && !data && <p role="status" className="text-sm text-red-300">Не удалось загрузить показатели обзора.</p>}
 
       {/* Main Grid */}
-      <div className="grid grid-cols-1 gap-4 sm:p-6 xl:grid-cols-3">
-        <div className="flex flex-col min-h-[400px] rounded-xl border border-zinc-700 bg-zinc-900 p-4 sm:p-6 xl:col-span-2">
-          <div className="flex items-center gap-3 mb-6">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
+        <div className="flex min-w-0 flex-col rounded-xl border border-zinc-700 bg-zinc-900 p-3 sm:p-4 xl:col-span-2">
+          <div className="flex items-center gap-3 mb-3">
             <div className="w-8 h-8 border border-zinc-700 bg-zinc-950 flex items-center justify-center text-zinc-400">
               <BarChart3 size={14} />
             </div>

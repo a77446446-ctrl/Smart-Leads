@@ -50,15 +50,19 @@ export function telegramPublicationMessage(lead: Publication, origin: string, sp
   }
   const city = knownLeadCity(lead.city);
   const categoryName = truncate(lead.category.name.replace(/\s+/gu, ' ').trim(), 100);
+  const categoryLabel = categoryName ? `【${categoryName}】` : '';
   const cityName = city ? truncate(prepare(city).replace(/\s+/gu, ' ').trim(), 100) : '';
   const formatBody = (limit: number, newline = '\n') => {
     const gap = newline.repeat(2);
-    const category = categoryName ? `🏷 Категория: ${categoryName}${gap}` : '';
+    const category = categoryLabel ? categoryLabel + gap : '';
     const location = cityName ? `${gap}📍 Город: ${cityName}` : '';
     const body = truncate(description.replace(/\r\n?|\n/g, newline), limit - category.length - title.length - location.length - gap.length);
     return {
       text: category + title + (body ? gap + body : '') + location,
-      entities: [{ type: 'bold', offset: category.length, length: title.length }],
+      entities: [
+        ...(categoryLabel ? [{ type: 'bold', offset: 0, length: categoryLabel.length }] : []),
+        { type: 'bold', offset: category.length, length: title.length },
+      ],
     };
   };
   const plain = formatBody(MESSAGE_LIMIT);

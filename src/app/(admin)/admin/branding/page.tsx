@@ -79,21 +79,27 @@ export default function BrandingPage() {
   }
 
   const rgb = [1, 3, 5].map(offset => Number.parseInt(draft.accent.slice(offset, offset + 2), 16)).join(' ');
-  return <div className="mx-auto max-w-5xl">
-    <h1 className="text-3xl font-black">Бренд</h1>
-    <p className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400">Название, логотип, картинка главной страницы и тексты выбранной темы. Изменения появятся в приложении после сохранения.</p>
+  return <div className="admin-page max-w-5xl">
+    <header className="border-b border-zinc-700 pb-4">
+      <h1 className="text-xl font-black sm:text-2xl">Бренд</h1>
+      <p className="mt-1 max-w-2xl text-sm text-zinc-400">Название, логотип, картинка главной страницы и тексты выбранной темы. Изменения появятся в приложении после сохранения.</p>
+    </header>
     {loading && <p role="status" className="mt-6">Загружаем настройки…</p>}
     {error && <p role="alert" className="my-5 rounded-xl border border-red-500 bg-red-950 p-4 text-red-100">{error}</p>}
     {message && <p role="status" className="my-5 rounded-xl border border-green-600 bg-green-950 p-4 text-green-100">{message}</p>}
-    <div className="mt-8 grid gap-8 lg:grid-cols-2">
+    <div className="grid items-start gap-4 md:grid-cols-2">
       <form onSubmit={save}>
-        <fieldset disabled={busy || loading || !ready} className="space-y-5 disabled:opacity-60">
+        <fieldset disabled={busy || loading || !ready} className="min-w-0 space-y-4 disabled:opacity-60">
           {fields.map(field => <label key={field.key} className="block text-sm font-bold">
             {field.label}
-            <input type={field.key === 'supportEmail' ? 'email' : 'text'} name={field.key}
+            {field.key === 'description' || field.key === 'welcomeText' ? (
+              <textarea name={field.key} maxLength={field.max} required={field.key === 'description'} rows={3}
+                value={draft[field.key]} onChange={event => { setDraft({ ...draft, [field.key]: event.target.value }); setMessage(''); }}
+                className="mt-2 block w-full resize-y rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2 text-white focus:outline-accent" />
+            ) : <input type={field.key === 'supportEmail' ? 'email' : 'text'} name={field.key}
               maxLength={field.max} required={['name', 'tagline', 'description'].includes(field.key)}
               value={draft[field.key]} onChange={event => { setDraft({ ...draft, [field.key]: event.target.value }); setMessage(''); }}
-              className="mt-2 block w-full rounded-lg border border-zinc-600 bg-zinc-900 px-4 py-3 text-white focus:outline-accent" />
+              className="mt-2 block min-h-11 w-full rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2 text-white focus:outline-accent" />}
             {field.key === 'name' && (
               <span className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs font-normal text-zinc-400">
                 <span>Если оставить стандартное название и не загружать логотип, в шапке ленты отобразится нейтральный знак приложения и название Smart Leads.</span>
@@ -121,19 +127,19 @@ export default function BrandingPage() {
           <button type="submit" className="block w-full rounded-lg bg-accent px-5 py-4 font-black text-black hover:brightness-95">{busy ? 'Сохраняем…' : 'Сохранить бренд'}</button>
         </fieldset>
       </form>
-      <section aria-label="Предпросмотр бренда" className="h-fit rounded-2xl bg-white p-6 text-black" style={{ '--accent-rgb': rgb } as CSSProperties}>
+      <section aria-label="Предпросмотр бренда" className="min-w-0 rounded-2xl bg-white p-4 text-black" style={{ '--accent-rgb': rgb } as CSSProperties}>
         <BrandingProvider value={draft}>
-          <p className="mb-6 text-xs font-bold uppercase tracking-widest text-zinc-500">Предпросмотр</p>
+          <p className="mb-3 text-xs font-bold uppercase tracking-widest text-zinc-500">Предпросмотр</p>
           <Logo size="md" />
-          {draft.heroImageUrl && <div className="relative mt-7 h-72 w-full">
+          {draft.heroImageUrl && <div className="relative mt-4 h-40 w-full sm:h-52">
             <Image src={draft.heroImageUrl} alt="Картинка главной страницы" fill unoptimized sizes="(max-width: 1024px) 100vw, 400px" className="object-contain" />
           </div>}
-          <div className={draft.heroImageUrl ? 'mt-7 border-2 border-black p-5' : ''}>
-            <h2 className={`${draft.heroImageUrl ? '' : 'mt-8'} break-words text-2xl font-black`}>{draft.tagline}</h2>
-            <p className="mt-4 break-words text-sm leading-relaxed text-zinc-600">{draft.description}</p>
-            <p className="mt-4 break-words text-sm text-zinc-500">{draft.welcomeText}</p>
+          <div className={draft.heroImageUrl ? 'mt-4 border-2 border-black p-3' : ''}>
+            <h2 className={`${draft.heroImageUrl ? '' : 'mt-4'} break-words text-2xl font-black`}>{draft.tagline}</h2>
+            <p className="mt-2 break-words text-sm leading-relaxed text-zinc-600">{draft.description}</p>
+            <p className="mt-2 break-words text-sm text-zinc-500">{draft.welcomeText}</p>
           </div>
-          <span className="mt-8 block rounded-lg bg-accent p-4 text-center font-black text-black">Открыть ленту</span>
+          <span className="mt-4 block rounded-lg bg-accent p-3 text-center font-black text-black">Открыть ленту</span>
         </BrandingProvider>
       </section>
     </div>
