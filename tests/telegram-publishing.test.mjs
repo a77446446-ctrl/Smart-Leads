@@ -135,6 +135,7 @@ test('фото загружается в одном посте с подпись
   const photo = new Blob([PNG], { type: 'image/png' });
   const success = () => Response.json({ ok: true, result: { message_id: 1 } });
   const fetchMock = context.mock.method(globalThis, 'fetch', async () => success());
+  const plainButton = { ...message.button, text: '👆 В приложение' };
 
   await sendTelegramPublication(token, chatId, message, photo);
   assert.equal(fetchMock.mock.callCount(), 1);
@@ -148,7 +149,7 @@ test('фото загружается в одном посте с подпись
   assert.deepEqual(Buffer.from(await form.get('photo').arrayBuffer()), PNG);
   assert.equal(form.get('caption'), message.caption);
   assert.deepEqual(JSON.parse(form.get('caption_entities')), message.captionEntities);
-  assert.deepEqual(JSON.parse(form.get('reply_markup')).inline_keyboard, [[message.button, message.speechButton]]);
+  assert.deepEqual(JSON.parse(form.get('reply_markup')).inline_keyboard, [[plainButton, message.speechButton]]);
 
   fetchMock.mock.mockImplementation(async url => url.endsWith('/sendPhoto')
     ? Response.json({ ok: false, description: 'Bad Request: IMAGE_PROCESS_FAILED' }, { status: 400 })
@@ -157,7 +158,7 @@ test('фото загружается в одном посте с подпись
   const [fallbackUrl, fallbackOptions] = fetchMock.mock.calls.at(-1).arguments;
   assert.match(fallbackUrl, /\/sendMessage$/);
   assert.equal(JSON.parse(fallbackOptions.body).text, message.text);
-  assert.deepEqual(JSON.parse(fallbackOptions.body).reply_markup.inline_keyboard, [[message.button, message.speechButton]]);
+  assert.deepEqual(JSON.parse(fallbackOptions.body).reply_markup.inline_keyboard, [[plainButton, message.speechButton]]);
   assert.equal(fetchMock.mock.callCount(), 3);
 
   fetchMock.mock.mockImplementation(async () => { throw new Error('Сетевой сбой'); });
@@ -173,7 +174,7 @@ test('фото загружается в одном посте с подпись
   await sendTelegramPublication(token, chatId, branded, photo);
   const [withIcon, withoutIcon] = fetchMock.mock.calls.slice(-2).map(({ arguments: [, options] }) => JSON.parse(options.body.get('reply_markup')).inline_keyboard);
   assert.deepEqual(withIcon, [[{ ...message.button, icon_custom_emoji_id: branded.appEmojiId }, message.speechButton]]);
-  assert.deepEqual(withoutIcon, [[message.button, message.speechButton]]);
+  assert.deepEqual(withoutIcon, [[plainButton, message.speechButton]]);
   fetchMock.mock.mockImplementation(async () => { throw new Error('Сетевой сбой'); });
   await assert.rejects(sendTelegramPublication(token, chatId, branded, photo), error => error.retryAfterSeconds === null);
   assert.equal(fetchMock.mock.callCount(), 7);
